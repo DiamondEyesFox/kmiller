@@ -1,0 +1,95 @@
+#include "PaneContextMenuPolicy.h"
+
+#include <QFileInfo>
+
+PaneContextMenuPolicy::SelectionContext PaneContextMenuPolicy::selectionContext(
+    const QList<QUrl> &urls,
+    const QUrl &currentRoot,
+    bool canPaste,
+    bool clipboardIsCut,
+    bool firstIsArchive) {
+    SelectionContext context;
+    context.urls = urls;
+    context.multiSelect = urls.size() > 1;
+    context.inTrash = currentRoot.scheme() == QLatin1String("trash");
+    context.canPaste = canPaste;
+    context.clipboardIsCut = clipboardIsCut;
+
+    if (!urls.isEmpty()) {
+        context.firstUrl = urls.first();
+        context.firstIsLocal = context.firstUrl.isLocalFile();
+        const QFileInfo firstInfo(context.firstUrl.toLocalFile());
+        context.firstFileName = firstInfo.fileName();
+        context.firstParentPath = firstInfo.absolutePath();
+        context.firstIsDirectory = firstInfo.isDir();
+        context.firstIsArchive = firstIsArchive;
+        context.firstIsBrokenSymlink = firstInfo.isSymLink() && !QFileInfo::exists(firstInfo.symLinkTarget());
+    }
+
+    return context;
+}
+
+PaneContextMenuPolicy::MenuText PaneContextMenuPolicy::menuText(const SelectionContext &context) {
+    const int count = context.urls.size();
+
+    MenuText text;
+    text.open = context.multiSelect ? QString("Open %1 Items").arg(count) : QStringLiteral("Open");
+    text.cut = context.multiSelect ? QString("Cut %1 Items").arg(count) : QStringLiteral("Cut");
+    text.copy = context.multiSelect ? QString("Copy %1 Items").arg(count) : QStringLiteral("Copy");
+    text.duplicate = context.multiSelect ? QString("Duplicate %1 Items").arg(count) : QStringLiteral("Duplicate");
+    text.trash = context.multiSelect ? QString("Move %1 Items to Trash").arg(count) : QStringLiteral("Move to Trash");
+    text.deletePermanently = context.multiSelect
+        ? QString("Delete %1 Items Permanently").arg(count)
+        : QStringLiteral("Delete Permanently");
+    text.compress = context.multiSelect ? QString("Compress %1 Items...").arg(count) : QStringLiteral("Compress...");
+    text.properties = context.multiSelect ? QString("Properties (%1 Items)").arg(count) : QStringLiteral("Properties");
+
+    if (!context.multiSelect && context.firstIsDirectory) {
+        text.paste = context.clipboardIsCut
+            ? QString("Move Into \"%1\"").arg(context.firstFileName)
+            : QString("Paste Into \"%1\"").arg(context.firstFileName);
+        text.openTerminal = QString("Open Terminal in \"%1\"").arg(context.firstFileName);
+    } else {
+        text.paste = context.clipboardIsCut ? QStringLiteral("Move Here") : QStringLiteral("Paste");
+        text.openTerminal = QStringLiteral("Open Terminal Here");
+    }
+
+    return text;
+}
+
+QUrl PaneContextMenuPolicy::pasteDestination(const SelectionContext &context) {
+    if (!context.multiSelect && context.firstIsDirectory) {
+        return context.firstUrl;
+    }
+    return QUrl::fromLocalFile(context.firstParentPath);
+}
+
+PaneContextMenuPolicy::ArchiveActionMode PaneContextMenuPolicy::archiveActionMode(const SelectionContext &context) {
+    return !context.multiSelect && context.firstIsArchive
+        ? ArchiveActionMode::Extract
+        : ArchiveActionMode::Compress;
+}
+
+bool PaneContextMenuPolicy::canOpenWith(const SelectionContext &context) {
+    return !context.multiSelect;
+}
+
+bool PaneContextMenuPolicy::canRevealInParent(const SelectionContext &context) {
+    return !context.multiSelect && context.firstIsLocal;
+}
+
+bool PaneContextMenuPolicy::canCreateSymlink(const SelectionContext &context) {
+    return !context.multiSelect;
+}
+
+bool PaneContextMenuPolicy::canRename(const SelectionContext &context) {
+    return !context.multiSelect;
+}
+
+bool PaneContextMenuPolicy::canCreateNewFolder(const SelectionContext &context) {
+    return !context.inTrash;
+}
+
+bool PaneContextMenuPolicy::canOpenTerminal(const SelectionContext &context) {
+    return !context.inTrash;
+}

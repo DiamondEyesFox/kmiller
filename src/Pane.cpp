@@ -9,6 +9,7 @@
 #include "ArchiveService.h"
 #include "OpenWithService.h"
 #include "PaneFileOperationCoordinator.h"
+#include "PaneContextMenuPolicy.h"
 #include <KFilePreviewGenerator>
 
 // Qt Core
@@ -1058,22 +1059,35 @@ void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
     }
     if (selectedUrls.isEmpty()) return;
 
-    const int count = selectedUrls.size();
-    const bool multiSelect = count > 1;
     const QUrl firstUrl = selectedUrls.first();
     const QFileInfo firstFi(firstUrl.toLocalFile());
 
     QMenu menu;
 
+    const QClipboard *clipboard = QGuiApplication::clipboard();
+    const QMimeData *mimeData = clipboard->mimeData();
+    const bool canPaste = mimeData && mimeData->hasUrls();
+    const bool isCutOp = canPaste && isClipboardCutOperation();
+    const PaneContextMenuPolicy::SelectionContext context =
+        PaneContextMenuPolicy::selectionContext(
+            selectedUrls,
+            currentRoot,
+            canPaste,
+            isCutOp,
+            isArchiveFile(firstUrl.toLocalFile()));
+    const PaneContextMenuPolicy::MenuText menuText = PaneContextMenuPolicy::menuText(context);
+    const QUrl pasteDestination = PaneContextMenuPolicy::pasteDestination(context);
+    const bool multiSelect = context.multiSelect;
+
     // --- Open actions ---
-    QAction *actOpen = menu.addAction(multiSelect ? QString("Open %1 Items").arg(count) : "Open");
+    QAction *actOpen = menu.addAction(menuText.open);
     actOpen->setShortcut(QKeySequence("Ctrl+Down"));
 
     QAction *actOpenWith = menu.addAction("Open With...");
-    actOpenWith->setEnabled(!multiSelect);  // Only for single selection
+    actOpenWith->setEnabled(PaneContextMenuPolicy::canOpenWith(context));
 
     QAction *actReveal = menu.addAction("Show in Parent Folder");
-    actReveal->setEnabled(!multiSelect && firstUrl.isLocalFile());
+    actReveal->setEnabled(PaneContextMenuPolicy::canRevealInParent(context));
 
     QAction *actQL = menu.addAction("Quick Look");
     actQL->setShortcut(Qt::Key_Space);
@@ -1081,66 +1095,39 @@ void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
     menu.addSeparator();
 
     // --- Edit actions ---
-    QAction *actCut = menu.addAction(multiSelect ? QString("Cut %1 Items").arg(count) : "Cut");
+    QAction *actCut = menu.addAction(menuText.cut);
     actCut->setShortcut(QKeySequence::Cut);
 
-    QAction *actCopy = menu.addAction(multiSelect ? QString("Copy %1 Items").arg(count) : "Copy");
+    QAction *actCopy = menu.addAction(menuText.copy);
     actCopy->setShortcut(QKeySequence::Copy);
 
     QAction *actCopyPath = menu.addAction("Copy Path");
     QAction *actCopyName = menu.addAction("Copy Name");
 
-    // Paste behavior: if right-clicking a single folder, offer to paste INTO it
-    const QClipboard *clipboard = QGuiApplication::clipboard();
-    const QMimeData *mimeData = clipboard->mimeData();
-    bool canPaste = mimeData && mimeData->hasUrls();
-    bool isCutOp = canPaste && isClipboardCutOperation();
-
-    // Determine paste destination:
-    // - Right-click folder → paste INTO that folder
-    // - Right-click file → paste into same directory as that file (not currentRoot, which may be stale in Miller view)
-    QUrl pasteDestination;
-    bool pasteIntoFolder = false;
-    if (!multiSelect && firstFi.isDir()) {
-        pasteDestination = firstUrl;
-        pasteIntoFolder = true;
-    } else {
-        // Use the parent directory of the selected file
-        pasteDestination = QUrl::fromLocalFile(firstFi.absolutePath());
-    }
-
-    QString pasteLabel;
-    if (pasteIntoFolder) {
-        pasteLabel = isCutOp ? QString("Move Into \"%1\"").arg(firstFi.fileName())
-                             : QString("Paste Into \"%1\"").arg(firstFi.fileName());
-    } else {
-        pasteLabel = isCutOp ? "Move Here" : "Paste";
-    }
-
-    QAction *actPaste = menu.addAction(pasteLabel);
+    QAction *actPaste = menu.addAction(menuText.paste);
     actPaste->setShortcut(QKeySequence::Paste);
     actPaste->setEnabled(canPaste);
 
     menu.addSeparator();
 
-    QAction *actDuplicate = menu.addAction(multiSelect ? QString("Duplicate %1 Items").arg(count) : "Duplicate");
+    QAction *actDuplicate = menu.addAction(menuText.duplicate);
     actDuplicate->setShortcut(QKeySequence("Ctrl+D"));
 
     QAction *actCreateSymlink = menu.addAction("Create Symlink...");
-    actCreateSymlink->setEnabled(!multiSelect);
+    actCreateSymlink->setEnabled(PaneContextMenuPolicy::canCreateSymlink(context));
 
     menu.addSeparator();
 
     // --- Rename (only for single selection) ---
     QAction *actRename = menu.addAction("Rename");
     actRename->setShortcut(Qt::Key_F2);
-    actRename->setEnabled(!multiSelect);
+    actRename->setEnabled(PaneContextMenuPolicy::canRename(context));
 
     // --- Delete actions ---
-    QAction *actTrash = menu.addAction(multiSelect ? QString("Move %1 Items to Trash").arg(count) : "Move to Trash");
+    QAction *actTrash = menu.addAction(menuText.trash);
     actTrash->setShortcut(QKeySequence("Ctrl+Backspace"));
 
-    QAction *actDelete = menu.addAction(multiSelect ? QString("Delete %1 Items Permanently").arg(count) : "Delete Permanently");
+    QAction *actDelete = menu.addAction(menuText.deletePermanently);
     actDelete->setShortcut(QKeySequence("Shift+Delete"));
 
     menu.addSeparator();
@@ -1152,45 +1139,37 @@ void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
     QAction *actExtractTo = nullptr;
 
     // Show Extract only for single archive selection
-    if (!multiSelect && isArchiveFile(firstUrl.toLocalFile())) {
+    if (PaneContextMenuPolicy::archiveActionMode(context) == PaneContextMenuPolicy::ArchiveActionMode::Extract) {
         actExtractHere = menu.addAction("Extract Here");
         actExtractToFolder = menu.addAction("Extract to New Folder");
         actExtractTo = menu.addAction("Extract To...");
     } else {
         // Show Compress for any selection (including multiple files)
-        actCompress = menu.addAction(multiSelect ? QString("Compress %1 Items...").arg(count) : "Compress...");
+        actCompress = menu.addAction(menuText.compress);
     }
 
     menu.addSeparator();
 
     // --- Folder operations ---
-    const bool inTrash = currentRoot.scheme() == QLatin1String("trash");
     QAction *actNewFolder = menu.addAction("New Folder");
     actNewFolder->setShortcut(QKeySequence("Ctrl+Shift+N"));
-    actNewFolder->setEnabled(!inTrash);
+    actNewFolder->setEnabled(PaneContextMenuPolicy::canCreateNewFolder(context));
 
     QAction *actOpenTerminal = nullptr;
-    if (!inTrash) {
-        if (!multiSelect && firstFi.isDir()) {
-            actOpenTerminal = menu.addAction(QString("Open Terminal in \"%1\"").arg(firstFi.fileName()));
-        } else {
-            actOpenTerminal = menu.addAction("Open Terminal Here");
-        }
+    if (PaneContextMenuPolicy::canOpenTerminal(context)) {
+        actOpenTerminal = menu.addAction(menuText.openTerminal);
     }
 
     menu.addSeparator();
 
     // --- Broken symlink indicator ---
-    if (!multiSelect && QFileInfo(firstUrl.toLocalFile()).isSymLink()) {
-        QString symlinkTarget = QFileInfo(firstUrl.toLocalFile()).symLinkTarget();
-        if (!QFileInfo::exists(symlinkTarget)) {
-            QAction *brokenLabel = menu.addAction("(Broken Link)");
-            brokenLabel->setEnabled(false);
-        }
+    if (context.firstIsBrokenSymlink) {
+        QAction *brokenLabel = menu.addAction("(Broken Link)");
+        brokenLabel->setEnabled(false);
     }
 
     // --- Properties ---
-    QAction *actProperties = menu.addAction(multiSelect ? QString("Properties (%1 Items)").arg(count) : "Properties");
+    QAction *actProperties = menu.addAction(menuText.properties);
     actProperties->setShortcut(QKeySequence("Alt+Return"));
 
     // Execute menu

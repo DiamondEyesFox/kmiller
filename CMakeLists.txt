@@ -80,6 +80,8 @@ add_executable(kmiller
     src/OpenWithService.h
     src/PaneFileOperationCoordinator.cpp
     src/PaneFileOperationCoordinator.h
+    src/PaneContextMenuPolicy.cpp
+    src/PaneContextMenuPolicy.h
     src/ArchiveService.cpp
     src/ArchiveService.h
 )

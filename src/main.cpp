@@ -5,6 +5,7 @@
 #include "FileOpsService.h"
 #include "OpenWithService.h"
 #include "Pane.h"
+#include "PaneContextMenuPolicy.h"
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QCommandLineOption>
@@ -332,6 +333,68 @@ static bool runQaDialogText() {
     return true;
 }
 
+static bool runQaContextMenuPolicy(const QString &fixturePath) {
+    QDir fixture(fixturePath);
+    if (!fixture.exists()) {
+        qCritical() << "QA context menu fixture does not exist:" << fixturePath;
+        return false;
+    }
+
+    const QUrl rootUrl = QUrl::fromLocalFile(fixture.absolutePath());
+    const QUrl fileUrl = QUrl::fromLocalFile(fixture.filePath("alpha.txt"));
+    const QUrl folderUrl = QUrl::fromLocalFile(fixture.filePath("subdir"));
+
+    auto singleFile = PaneContextMenuPolicy::selectionContext({fileUrl}, rootUrl, true, false, false);
+    auto singleFileText = PaneContextMenuPolicy::menuText(singleFile);
+    if (singleFileText.open != QStringLiteral("Open")
+        || singleFileText.paste != QStringLiteral("Paste")
+        || singleFileText.openTerminal != QStringLiteral("Open Terminal Here")
+        || !PaneContextMenuPolicy::canOpenWith(singleFile)
+        || !PaneContextMenuPolicy::canRevealInParent(singleFile)) {
+        qCritical() << "QA context menu single-file policy failed";
+        return false;
+    }
+    if (PaneContextMenuPolicy::pasteDestination(singleFile) != rootUrl) {
+        qCritical() << "QA context menu single-file paste destination failed";
+        return false;
+    }
+
+    auto singleFolder = PaneContextMenuPolicy::selectionContext({folderUrl}, rootUrl, true, true, false);
+    auto singleFolderText = PaneContextMenuPolicy::menuText(singleFolder);
+    if (!singleFolderText.paste.startsWith(QStringLiteral("Move Into"))
+        || !singleFolderText.openTerminal.startsWith(QStringLiteral("Open Terminal in"))
+        || PaneContextMenuPolicy::pasteDestination(singleFolder) != folderUrl) {
+        qCritical() << "QA context menu folder policy failed";
+        return false;
+    }
+
+    auto multi = PaneContextMenuPolicy::selectionContext({fileUrl, folderUrl}, rootUrl, false, false, false);
+    auto multiText = PaneContextMenuPolicy::menuText(multi);
+    if (multiText.open != QStringLiteral("Open 2 Items")
+        || multiText.cut != QStringLiteral("Cut 2 Items")
+        || multiText.trash != QStringLiteral("Move 2 Items to Trash")
+        || PaneContextMenuPolicy::canOpenWith(multi)
+        || PaneContextMenuPolicy::canRename(multi)) {
+        qCritical() << "QA context menu multi-selection policy failed";
+        return false;
+    }
+
+    auto trashContext = PaneContextMenuPolicy::selectionContext(
+        {fileUrl},
+        QUrl(QStringLiteral("trash:/")),
+        false,
+        false,
+        false);
+    if (PaneContextMenuPolicy::canCreateNewFolder(trashContext)
+        || PaneContextMenuPolicy::canOpenTerminal(trashContext)) {
+        qCritical() << "QA context menu trash policy failed";
+        return false;
+    }
+
+    qInfo() << "QA context menu policy checks passed";
+    return true;
+}
+
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("KMiller");
@@ -399,6 +462,13 @@ int main(int argc, char *argv[]) {
     );
     parser.addOption(qaDialogTextOption);
 
+    QCommandLineOption qaContextMenuPolicyOption(
+        QStringList() << "qa-context-menu-policy",
+        "Run noninteractive context menu policy QA against the given disposable fixture path and exit.",
+        "path"
+    );
+    parser.addOption(qaContextMenuPolicyOption);
+
     parser.process(app);
 
     if (parser.isSet(appIdOption)) {
@@ -440,6 +510,10 @@ int main(int argc, char *argv[]) {
 
     if (parser.isSet(qaDialogTextOption)) {
         return runQaDialogText() ? 0 : 1;
+    }
+
+    if (parser.isSet(qaContextMenuPolicyOption)) {
+        return runQaContextMenuPolicy(parser.value(qaContextMenuPolicyOption)) ? 0 : 1;
     }
 
     // Normal file manager mode
