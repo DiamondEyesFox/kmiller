@@ -7,6 +7,7 @@
 #include "Pane.h"
 #include "PaneContextMenuPolicy.h"
 #include "PaneSearchPolicy.h"
+#include "PaneSettingsApplier.h"
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QCommandLineOption>
@@ -443,6 +444,38 @@ static bool runQaSearchPolicy() {
     return true;
 }
 
+static bool runQaSettingsApplier(const QString &fixturePath) {
+    QDir fixture(fixturePath);
+    if (!fixture.exists()) {
+        qCritical() << "QA settings fixture does not exist:" << fixturePath;
+        return false;
+    }
+
+    Pane pane(QUrl::fromLocalFile(fixture.absolutePath()));
+    pane.setFollowSymlinks(false);
+    if (pane.canNavigateIntoDirectoryForTesting(QUrl::fromLocalFile(fixture.filePath("link-to-subdir")))) {
+        qCritical() << "QA settings applier follow-symlinks=false failed";
+        return false;
+    }
+
+    pane.setFollowSymlinks(true);
+    if (!pane.canNavigateIntoDirectoryForTesting(QUrl::fromLocalFile(fixture.filePath("link-to-subdir")))) {
+        qCritical() << "QA settings applier follow-symlinks=true failed";
+        return false;
+    }
+
+    pane.setShowHiddenFiles(true);
+    if (!pane.showHiddenFiles()) {
+        qCritical() << "QA settings applier show-hidden state failed";
+        return false;
+    }
+    pane.setShowThumbnails(false);
+    pane.setMillerColumnWidth(180);
+
+    qInfo() << "QA settings applier checks passed";
+    return true;
+}
+
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("KMiller");
@@ -523,6 +556,13 @@ int main(int argc, char *argv[]) {
     );
     parser.addOption(qaSearchPolicyOption);
 
+    QCommandLineOption qaSettingsApplierOption(
+        QStringList() << "qa-settings-applier",
+        "Run noninteractive settings applier QA against the given disposable fixture path and exit.",
+        "path"
+    );
+    parser.addOption(qaSettingsApplierOption);
+
     parser.process(app);
 
     if (parser.isSet(appIdOption)) {
@@ -572,6 +612,10 @@ int main(int argc, char *argv[]) {
 
     if (parser.isSet(qaSearchPolicyOption)) {
         return runQaSearchPolicy() ? 0 : 1;
+    }
+
+    if (parser.isSet(qaSettingsApplierOption)) {
+        return runQaSettingsApplier(parser.value(qaSettingsApplierOption)) ? 0 : 1;
     }
 
     // Normal file manager mode

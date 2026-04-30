@@ -11,6 +11,7 @@
 #include "PaneFileOperationCoordinator.h"
 #include "PaneContextMenuPolicy.h"
 #include "PaneSearchPolicy.h"
+#include "PaneSettingsApplier.h"
 #include <KFilePreviewGenerator>
 
 // Qt Core
@@ -929,23 +930,11 @@ void Pane::setPreviewVisible(bool on) {
 
 void Pane::setShowHiddenFiles(bool show) {
     m_showHiddenFiles = show;
-    if (dirModel) {
-        if (auto *lister = dirModel->dirLister()) {
-            lister->setShowHiddenFiles(show);
-            // Refresh the current directory to apply changes
-            lister->openUrl(currentRoot, KDirLister::OpenUrlFlags(KDirLister::Reload));
-        }
-    }
-    // Also update Miller view
-    if (miller) {
-        miller->setShowHiddenFiles(show);
-    }
+    PaneSettingsApplier::applyShowHiddenFiles(dirModel, miller, currentRoot, show);
 }
 
 void Pane::setShowThumbnails(bool show) {
-    if (m_previewGenerator) {
-        m_previewGenerator->setPreviewShown(show);
-    }
+    PaneSettingsApplier::applyShowThumbnails(m_previewGenerator, show);
 }
 
 void Pane::setShowFileExtensions(bool show) {
@@ -953,16 +942,12 @@ void Pane::setShowFileExtensions(bool show) {
 }
 
 void Pane::setMillerColumnWidth(int width) {
-    if (miller) {
-        miller->setColumnWidth(width);
-    }
+    PaneSettingsApplier::applyMillerColumnWidth(miller, width);
 }
 
 void Pane::setFollowSymlinks(bool follow) {
     m_followSymlinks = follow;
-    if (miller) {
-        miller->setFollowSymlinks(follow);
-    }
+    PaneSettingsApplier::applyFollowSymlinks(miller, follow);
 }
 
 void Pane::clearPreview() {
