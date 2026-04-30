@@ -257,26 +257,15 @@ static QString getThumbnailPath(const QUrl &url) {
 static bool confirmDeleteAction(QWidget *parent, const QList<QUrl> &urls, bool permanent) {
     if (urls.isEmpty()) return false;
 
-    QString message;
-    if (urls.size() == 1) {
-        QFileInfo fi(urls.first().toLocalFile());
-        const QString name = fi.fileName().isEmpty() ? urls.first().toString() : fi.fileName();
-        if (permanent) {
-            message = QString("Are you sure you want to PERMANENTLY delete \"%1\"?\n\nThis cannot be undone.").arg(name);
-        } else {
-            message = QString("Are you sure you want to move \"%1\" to Trash?").arg(name);
-        }
-    } else {
-        if (permanent) {
-            message = QString("Are you sure you want to PERMANENTLY delete %1 items?\n\nThis cannot be undone.").arg(urls.size());
-        } else {
-            message = QString("Are you sure you want to move %1 items to Trash?").arg(urls.size());
-        }
-    }
-
-    const QString title = permanent ? "Confirm Permanent Delete" : "Confirm Move to Trash";
+    const auto mode = permanent
+        ? PaneFileOperationCoordinator::DeleteMode::Permanent
+        : PaneFileOperationCoordinator::DeleteMode::Trash;
     QMessageBox::StandardButton reply = QMessageBox::question(
-        parent, title, message, QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        parent,
+        PaneFileOperationCoordinator::deleteConfirmationTitle(mode),
+        PaneFileOperationCoordinator::deleteConfirmationMessage(urls, mode),
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No);
     return reply == QMessageBox::Yes;
 }
 
@@ -1595,7 +1584,9 @@ void Pane::deleteSelected() {
         refreshPaneAfterJob(
             this,
             FileOpsService::trash(urls, this),
-            QString("Moved %1 item(s) to Trash.").arg(urls.size()));
+            PaneFileOperationCoordinator::deleteSuccessMessage(
+                urls.size(),
+                PaneFileOperationCoordinator::DeleteMode::Trash));
         return;
     }
 
@@ -1613,7 +1604,9 @@ void Pane::deleteSelectedPermanently() {
     refreshPaneAfterJob(
         this,
         FileOpsService::del(urls, this),
-        QString("Deleted %1 item(s).").arg(urls.size()));
+        PaneFileOperationCoordinator::deleteSuccessMessage(
+            urls.size(),
+            PaneFileOperationCoordinator::DeleteMode::Permanent));
 }
 
 void Pane::moveToTrash() {
@@ -1628,7 +1621,9 @@ void Pane::moveToTrash() {
     refreshPaneAfterJob(
         this,
         FileOpsService::trash(urls, this),
-        QString("Moved %1 item(s) to Trash.").arg(urls.size()));
+        PaneFileOperationCoordinator::deleteSuccessMessage(
+            urls.size(),
+            PaneFileOperationCoordinator::DeleteMode::Trash));
 }
 
 void Pane::renameSelected() {

@@ -69,6 +69,39 @@ QList<QPair<QUrl, QUrl>> PaneFileOperationCoordinator::duplicateOperationsForUrl
     return duplicateOps;
 }
 
+QString PaneFileOperationCoordinator::deleteConfirmationTitle(DeleteMode mode) {
+    return mode == DeleteMode::Permanent
+        ? QStringLiteral("Confirm Permanent Delete")
+        : QStringLiteral("Confirm Move to Trash");
+}
+
+QString PaneFileOperationCoordinator::deleteConfirmationMessage(const QList<QUrl> &urls, DeleteMode mode) {
+    if (urls.isEmpty()) {
+        return QString();
+    }
+
+    const bool permanent = mode == DeleteMode::Permanent;
+    if (urls.size() == 1) {
+        const QFileInfo fi(urls.first().toLocalFile());
+        const QString name = fi.fileName().isEmpty() ? urls.first().toString() : fi.fileName();
+        if (permanent) {
+            return QString("Are you sure you want to PERMANENTLY delete \"%1\"?\n\nThis cannot be undone.").arg(name);
+        }
+        return QString("Are you sure you want to move \"%1\" to Trash?").arg(name);
+    }
+
+    if (permanent) {
+        return QString("Are you sure you want to PERMANENTLY delete %1 items?\n\nThis cannot be undone.").arg(urls.size());
+    }
+    return QString("Are you sure you want to move %1 items to Trash?").arg(urls.size());
+}
+
+QString PaneFileOperationCoordinator::deleteSuccessMessage(int itemCount, DeleteMode mode) {
+    return mode == DeleteMode::Permanent
+        ? QString("Deleted %1 item(s).").arg(itemCount)
+        : QString("Moved %1 item(s) to Trash.").arg(itemCount);
+}
+
 void PaneFileOperationCoordinator::watchRefreshAfterJob(
     QObject *context,
     KJob *job,

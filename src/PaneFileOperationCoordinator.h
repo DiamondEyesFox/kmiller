@@ -11,6 +11,11 @@ class QString;
 
 class PaneFileOperationCoordinator {
 public:
+    enum class DeleteMode {
+        Trash,
+        Permanent
+    };
+
     using RefreshCallback = std::function<void(const QUrl &)>;
     using StatusCallback = std::function<void(const QString &)>;
     struct DuplicateResult {
@@ -22,6 +27,9 @@ public:
 
     static QList<QUrl> parentDirectoriesForUrls(const QList<QUrl> &urls);
     static QList<QPair<QUrl, QUrl>> duplicateOperationsForUrls(const QList<QUrl> &urls);
+    static QString deleteConfirmationTitle(DeleteMode mode);
+    static QString deleteConfirmationMessage(const QList<QUrl> &urls, DeleteMode mode);
+    static QString deleteSuccessMessage(int itemCount, DeleteMode mode);
 
     static void watchRefreshAfterJob(
         QObject *context,
