@@ -57,6 +57,26 @@ dbus-run-session -- \
     XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
     XDG_RUNTIME_DIR="$QA_RUNTIME" \
     QT_QPA_PLATFORM=xcb \
+    "$BIN" --qa-search-policy \
+  >/tmp/kmiller-qa-search.stdout 2>/tmp/kmiller-qa-search.stderr || {
+    echo "QA failed: search policy checks failed" >&2
+    echo "--- stdout ---" >&2
+    cat /tmp/kmiller-qa-search.stdout >&2 || true
+    echo "--- stderr ---" >&2
+    cat /tmp/kmiller-qa-search.stderr >&2 || true
+    exit 1
+  }
+
+dbus-run-session -- \
+  xvfb-run -a \
+  env \
+    HOME="$QA_HOME" \
+    XDG_CONFIG_HOME="$QA_CONFIG" \
+    XDG_CACHE_HOME="$QA_CACHE" \
+    XDG_DATA_HOME="$QA_DATA" \
+    XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
+    XDG_RUNTIME_DIR="$QA_RUNTIME" \
+    QT_QPA_PLATFORM=xcb \
     "$BIN" --qa-context-menu-policy "$QA_DIR" \
   >/tmp/kmiller-qa-context-menu.stdout 2>/tmp/kmiller-qa-context-menu.stderr || {
     echo "QA failed: context menu policy checks failed" >&2

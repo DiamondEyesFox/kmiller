@@ -10,6 +10,7 @@
 #include "OpenWithService.h"
 #include "PaneFileOperationCoordinator.h"
 #include "PaneContextMenuPolicy.h"
+#include "PaneSearchPolicy.h"
 #include <KFilePreviewGenerator>
 
 // Qt Core
@@ -554,7 +555,7 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
                 setRoot(restoreUrl);
             }
         } else {
-            searchBox->setStyleSheet("QLineEdit { border: 1px solid #6db3ff; border-radius: 4px; }");
+            searchBox->setStyleSheet(PaneSearchPolicy::activeStyleSheet());
             m_searchDebounce->start();
         }
     });
@@ -565,11 +566,8 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
         if (!m_preSearchUrl.isValid()) {
             m_preSearchUrl = currentRoot;
         }
-        QUrl searchUrl(QStringLiteral("filenamesearch:/?search=%1&url=%2&checkContent=no")
-            .arg(QString::fromUtf8(QUrl::toPercentEncoding(text)),
-                 QString::fromUtf8(QUrl::toPercentEncoding(m_preSearchUrl.toString()))));
-        emit statusChanged(0, 0, 0, QString("Searching for \"%1\"").arg(text));
-        setRoot(searchUrl);
+        emit statusChanged(0, 0, 0, PaneSearchPolicy::statusMessage(text));
+        setRoot(PaneSearchPolicy::searchUrl(text, m_preSearchUrl));
     });
     connect(searchBox, &QLineEdit::returnPressed, this, [this](){
         // Immediate search on Enter
@@ -579,12 +577,9 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
         if (!m_preSearchUrl.isValid()) {
             m_preSearchUrl = currentRoot;
         }
-        QUrl searchUrl(QStringLiteral("filenamesearch:/?search=%1&url=%2&checkContent=no")
-            .arg(QString::fromUtf8(QUrl::toPercentEncoding(text)),
-                 QString::fromUtf8(QUrl::toPercentEncoding(m_preSearchUrl.toString()))));
-        searchBox->setStyleSheet("QLineEdit { border: 1px solid #6db3ff; border-radius: 4px; }");
-        emit statusChanged(0, 0, 0, QString("Searching for \"%1\"").arg(text));
-        setRoot(searchUrl);
+        searchBox->setStyleSheet(PaneSearchPolicy::activeStyleSheet());
+        emit statusChanged(0, 0, 0, PaneSearchPolicy::statusMessage(text));
+        setRoot(PaneSearchPolicy::searchUrl(text, m_preSearchUrl));
     });
 
     // Selection -> preview (Icons/Details/Compact)

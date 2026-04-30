@@ -6,6 +6,7 @@
 #include "OpenWithService.h"
 #include "Pane.h"
 #include "PaneContextMenuPolicy.h"
+#include "PaneSearchPolicy.h"
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QCommandLineOption>
@@ -17,6 +18,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QUrl>
+#include <QUrlQuery>
 
 #include <KZip>
 #include <KIO/CopyJob>
@@ -413,6 +415,34 @@ static bool runQaContextMenuPolicy(const QString &fixturePath) {
     return true;
 }
 
+static bool runQaSearchPolicy() {
+    const QUrl baseUrl = QUrl::fromLocalFile(QStringLiteral("/tmp/kmiller search base"));
+    const QUrl searchUrl = PaneSearchPolicy::searchUrl(QStringLiteral("alpha beta"), baseUrl);
+
+    if (searchUrl.scheme() != QStringLiteral("filenamesearch")) {
+        qCritical() << "QA search policy produced wrong scheme:" << searchUrl;
+        return false;
+    }
+    const QUrlQuery searchQuery(searchUrl);
+    if (!searchQuery.hasQueryItem(QStringLiteral("search"))
+        || !searchQuery.hasQueryItem(QStringLiteral("url"))
+        || searchQuery.queryItemValue(QStringLiteral("checkContent")) != QStringLiteral("no")) {
+        qCritical() << "QA search policy produced unexpected URL:" << searchUrl;
+        return false;
+    }
+    if (!PaneSearchPolicy::statusMessage(QStringLiteral("needle")).contains(QStringLiteral("needle"))) {
+        qCritical() << "QA search policy status text omitted query";
+        return false;
+    }
+    if (!PaneSearchPolicy::activeStyleSheet().contains(QStringLiteral("#6db3ff"))) {
+        qCritical() << "QA search policy active style missing expected accent";
+        return false;
+    }
+
+    qInfo() << "QA search policy checks passed";
+    return true;
+}
+
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("KMiller");
@@ -487,6 +517,12 @@ int main(int argc, char *argv[]) {
     );
     parser.addOption(qaContextMenuPolicyOption);
 
+    QCommandLineOption qaSearchPolicyOption(
+        QStringList() << "qa-search-policy",
+        "Run noninteractive search policy QA and exit."
+    );
+    parser.addOption(qaSearchPolicyOption);
+
     parser.process(app);
 
     if (parser.isSet(appIdOption)) {
@@ -532,6 +568,10 @@ int main(int argc, char *argv[]) {
 
     if (parser.isSet(qaContextMenuPolicyOption)) {
         return runQaContextMenuPolicy(parser.value(qaContextMenuPolicyOption)) ? 0 : 1;
+    }
+
+    if (parser.isSet(qaSearchPolicyOption)) {
+        return runQaSearchPolicy() ? 0 : 1;
     }
 
     // Normal file manager mode
