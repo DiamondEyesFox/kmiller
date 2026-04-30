@@ -78,6 +78,8 @@ add_executable(kmiller
     src/DialogUtils.h
     src/OpenWithService.cpp
     src/OpenWithService.h
+    src/PaneFileOperationCoordinator.cpp
+    src/PaneFileOperationCoordinator.h
     src/ArchiveService.cpp
     src/ArchiveService.h
 )

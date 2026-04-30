@@ -8,6 +8,7 @@
 #include "FileOpsService.h"
 #include "ArchiveService.h"
 #include "OpenWithService.h"
+#include "PaneFileOperationCoordinator.h"
 #include <KFilePreviewGenerator>
 
 // Qt Core
@@ -23,7 +24,6 @@
 #include <QTimer>
 #include <QStandardPaths>
 #include <QFileSystemModel>
-#include <QSet>
 #include <functional>
 #include <memory>
 
@@ -285,37 +285,12 @@ static void refreshPaneAfterJob(Pane *pane, KJob *job, const QString &successMes
         return;
     }
 
-    QObject::connect(job, &KJob::result, pane, [pane, successMessage](KJob *finishedJob) {
-        pane->refreshCurrentLocation();
-        if (finishedJob->error()) {
-            emit pane->statusChanged(0, 0, 0, finishedJob->errorString());
-        } else if (!successMessage.isEmpty()) {
-            emit pane->statusChanged(0, 0, 0, successMessage);
-        }
-    });
-}
-
-static QList<QUrl> parentDirectoriesForUrls(const QList<QUrl> &urls) {
-    QList<QUrl> parents;
-    QSet<QString> seen;
-
-    for (const QUrl &url : urls) {
-        QUrl parentUrl;
-        if (url.isLocalFile()) {
-            const QString parentPath = QFileInfo(url.toLocalFile()).absolutePath();
-            parentUrl = QUrl::fromLocalFile(parentPath);
-        } else {
-            parentUrl = url.adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash);
-        }
-
-        const QString key = parentUrl.toString();
-        if (parentUrl.isValid() && !seen.contains(key)) {
-            seen.insert(key);
-            parents.append(parentUrl);
-        }
-    }
-
-    return parents;
+    PaneFileOperationCoordinator::watchRefreshAfterJob(
+        pane,
+        job,
+        [pane](const QUrl &) { pane->refreshCurrentLocation(); },
+        [pane](const QString &message) { emit pane->statusChanged(0, 0, 0, message); },
+        successMessage);
 }
 
 
@@ -1530,19 +1505,16 @@ void Pane::pasteFilesToDestination(const QUrl &destination) {
     const bool isCut = FileOpsService::isClipboardCutOperation(mimeData);
 
     if (isCut) {
-        const QList<QUrl> sourceParents = parentDirectoriesForUrls(urls);
+        const QList<QUrl> sourceParents = PaneFileOperationCoordinator::parentDirectoriesForUrls(urls);
         KIO::CopyJob *job = FileOpsService::move(urls, destination, this);
-        connect(job, &KJob::result, this, [this, destination, sourceParents, urls](KJob *finishedJob) {
-            refreshLocation(destination);
-            for (const QUrl &sourceParent : sourceParents) {
-                refreshLocation(sourceParent);
-            }
-            if (finishedJob->error()) {
-                emit statusChanged(0, 0, 0, finishedJob->errorString());
-            } else {
-                emit statusChanged(0, 0, 0, QString("Moved %1 item(s).").arg(urls.size()));
-            }
-        });
+        PaneFileOperationCoordinator::watchMoveRefresh(
+            this,
+            job,
+            destination,
+            sourceParents,
+            urls.size(),
+            [this](const QUrl &url) { refreshLocation(url); },
+            [this](const QString &message) { emit statusChanged(0, 0, 0, message); });
         connect(job, &KJob::result, this, [](KJob *finishedJob) {
             if (!finishedJob->error()) {
                 QGuiApplication::clipboard()->clear();
@@ -1550,14 +1522,13 @@ void Pane::pasteFilesToDestination(const QUrl &destination) {
         });
     } else {
         KIO::CopyJob *job = FileOpsService::copy(urls, destination, this);
-        connect(job, &KJob::result, this, [this, destination, urls](KJob *finishedJob) {
-            refreshLocation(destination);
-            if (finishedJob->error()) {
-                emit statusChanged(0, 0, 0, finishedJob->errorString());
-            } else {
-                emit statusChanged(0, 0, 0, QString("Copied %1 item(s).").arg(urls.size()));
-            }
-        });
+        PaneFileOperationCoordinator::watchCopyRefresh(
+            this,
+            job,
+            destination,
+            urls.size(),
+            [this](const QUrl &url) { refreshLocation(url); },
+            [this](const QString &message) { emit statusChanged(0, 0, 0, message); });
     }
 }
 
@@ -2602,88 +2573,30 @@ void Pane::duplicateSelected() {
     QList<QUrl> urls = getSelectedUrls();
     if (urls.isEmpty()) return;
 
-    QList<QPair<QUrl, QUrl>> duplicateOps;
-    duplicateOps.reserve(urls.size());
-
-    for (const QUrl &url : urls) {
-        if (!url.isLocalFile()) continue;
-
-        QString sourcePath = url.toLocalFile();
-        QFileInfo fi(sourcePath);
-
-        // Generate unique name for duplicate
-        QString baseName = fi.completeBaseName();
-        QString extension = fi.suffix();
-        QString duplicateName;
-
-        if (extension.isEmpty()) {
-            duplicateName = QString("%1 copy").arg(baseName);
-        } else {
-            duplicateName = QString("%1 copy.%2").arg(baseName).arg(extension);
-        }
-
-        QString duplicatePath = fi.absolutePath() + "/" + duplicateName;
-
-        // If "copy" version exists, add numbers
-        int counter = 1;
-        while (QFile::exists(duplicatePath)) {
-            counter++;
-            if (extension.isEmpty()) {
-                duplicateName = QString("%1 copy %2").arg(baseName).arg(counter);
-            } else {
-                duplicateName = QString("%1 copy %2.%3").arg(baseName).arg(counter).arg(extension);
-            }
-            duplicatePath = fi.absolutePath() + "/" + duplicateName;
-        }
-
-        duplicateOps.append({QUrl::fromLocalFile(sourcePath), QUrl::fromLocalFile(duplicatePath)});
-    }
+    const QList<QPair<QUrl, QUrl>> duplicateOps =
+        PaneFileOperationCoordinator::duplicateOperationsForUrls(urls);
 
     if (duplicateOps.isEmpty()) {
         return;
     }
 
-    struct DuplicateState {
-        QList<QPair<QUrl, QUrl>> ops;
-        int index = 0;
-        int failures = 0;
-        QString firstError;
-    };
-    auto state = std::make_shared<DuplicateState>();
-    state->ops = duplicateOps;
-
-    auto runNext = std::make_shared<std::function<void()>>();
-    *runNext = [this, state, runNext]() {
-        if (state->index >= state->ops.size()) {
+    PaneFileOperationCoordinator::runDuplicateOperations(
+        this,
+        duplicateOps,
+        [this](const PaneFileOperationCoordinator::DuplicateResult &result) {
             refreshCurrentLocation();
 
-            const int successCount = state->ops.size() - state->failures;
-            if (state->failures == 0) {
+            const int successCount = result.total - result.failures;
+            if (result.failures == 0) {
                 emit statusChanged(0, 0, 0, QString("Duplicated %1 item(s).").arg(successCount));
             } else {
                 QMessageBox::warning(this, "Duplicate Completed With Errors",
                     QString("Duplicated %1 of %2 item(s).\n\nFirst error: %3")
                         .arg(successCount)
-                        .arg(state->ops.size())
-                        .arg(state->firstError.isEmpty() ? QString("Unknown error") : state->firstError));
+                        .arg(result.total)
+                        .arg(result.firstError.isEmpty() ? QString("Unknown error") : result.firstError));
             }
-            return;
-        }
-
-        const auto op = state->ops.at(state->index++);
-        KIO::CopyJob *job = FileOpsService::copyAs(op.first, op.second, this);
-        connect(job, &KJob::result, this, [state, runNext](KJob *finishedJob) {
-            if (finishedJob->error()) {
-                state->failures++;
-                if (state->firstError.isEmpty()) {
-                    state->firstError = finishedJob->errorString();
-                }
-            }
-            (*runNext)();
         });
-    };
-
-    (*runNext)();
 }
 
 void Pane::setSortCriteria(int criteria) {

@@ -1,0 +1,54 @@
+#pragma once
+
+#include <QList>
+#include <QUrl>
+
+#include <functional>
+
+class KJob;
+class QObject;
+class QString;
+
+class PaneFileOperationCoordinator {
+public:
+    using RefreshCallback = std::function<void(const QUrl &)>;
+    using StatusCallback = std::function<void(const QString &)>;
+    struct DuplicateResult {
+        int total = 0;
+        int failures = 0;
+        QString firstError;
+    };
+    using DuplicateFinishedCallback = std::function<void(const DuplicateResult &)>;
+
+    static QList<QUrl> parentDirectoriesForUrls(const QList<QUrl> &urls);
+    static QList<QPair<QUrl, QUrl>> duplicateOperationsForUrls(const QList<QUrl> &urls);
+
+    static void watchRefreshAfterJob(
+        QObject *context,
+        KJob *job,
+        RefreshCallback refreshCurrent,
+        StatusCallback showStatus,
+        const QString &successMessage = QString());
+
+    static void watchMoveRefresh(
+        QObject *context,
+        KJob *job,
+        const QUrl &destination,
+        const QList<QUrl> &sourceParents,
+        int itemCount,
+        RefreshCallback refreshLocation,
+        StatusCallback showStatus);
+
+    static void watchCopyRefresh(
+        QObject *context,
+        KJob *job,
+        const QUrl &destination,
+        int itemCount,
+        RefreshCallback refreshLocation,
+        StatusCallback showStatus);
+
+    static void runDuplicateOperations(
+        QObject *context,
+        const QList<QPair<QUrl, QUrl>> &ops,
+        DuplicateFinishedCallback finished);
+};
