@@ -31,6 +31,35 @@ QString finderDialogStyleSheet() {
     );
 }
 
+QString readableMessageBoxStyleSheet() {
+    return QStringLiteral(
+        "QMessageBox { "
+            "background-color: #2a2c31; "
+            "color: #e8eaed; "
+        "}"
+        "QMessageBox QLabel { "
+            "color: #e8eaed; "
+            "background: transparent; "
+        "}"
+        "QMessageBox QTextEdit, QMessageBox QPlainTextEdit { "
+            "background-color: #222429; "
+            "color: #f5f7fa; "
+            "border: 1px solid #6f7785; "
+            "selection-background-color: #4a90e2; "
+        "}"
+        "QMessageBox QPushButton { "
+            "background-color: rgba(58, 62, 68, 235); "
+            "color: #e8eaed; "
+            "border: 1px solid #6f7785; "
+            "border-radius: 6px; "
+            "padding: 4px 12px; "
+            "min-width: 72px; "
+        "}"
+        "QMessageBox QPushButton:hover { border-color: #8bbcff; }"
+        "QMessageBox QPushButton:pressed { background-color: rgba(72, 77, 85, 245); }"
+    );
+}
+
 void prepareModalDialog(QDialog *dialog, QWidget *owner, const QString &title, const QSize &fixedSize) {
     if (!dialog) {
         return;

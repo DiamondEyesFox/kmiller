@@ -9,6 +9,7 @@ class QWidget;
 namespace DialogUtils {
 
 QString finderDialogStyleSheet();
+QString readableMessageBoxStyleSheet();
 void prepareModalDialog(QDialog *dialog, QWidget *owner, const QString &title, const QSize &fixedSize);
 void presentDialog(QDialog *dialog, QWidget *focusTarget = nullptr);
 bool promptTextInput(QWidget *owner,

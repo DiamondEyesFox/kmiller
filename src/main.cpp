@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 #include "ArchiveService.h"
+#include "DialogUtils.h"
 #include "FileChooserPortal.h"
 #include "FileOpsService.h"
 #include "OpenWithService.h"
@@ -12,6 +13,8 @@
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QLabel>
+#include <QMessageBox>
 #include <QUrl>
 
 #include <KZip>
@@ -293,11 +296,48 @@ static bool runQaArchive(const QString &fixturePath) {
     return true;
 }
 
+static bool runQaDialogText() {
+    QMessageBox box;
+    box.setWindowTitle(QStringLiteral("KMiller Dialog Text QA"));
+    box.setIcon(QMessageBox::Warning);
+    box.setText(QStringLiteral("Dialog primary text must be readable."));
+    box.setInformativeText(QStringLiteral("Dialog informative text must also be readable."));
+    box.setStandardButtons(QMessageBox::Ok | QMessageBox::Cancel);
+    box.ensurePolished();
+    box.show();
+    QCoreApplication::processEvents();
+
+    const QList<QLabel *> labels = box.findChildren<QLabel *>();
+    bool sawExpectedText = false;
+    for (QLabel *label : labels) {
+        if (label && label->isVisible() && label->text().contains(QStringLiteral("readable"), Qt::CaseInsensitive)) {
+            sawExpectedText = true;
+            const QColor textColor = label->palette().color(QPalette::WindowText);
+            const QColor backgroundColor = label->palette().color(QPalette::Window);
+            if (textColor == backgroundColor) {
+                qCritical() << "QA dialog text color matches background:" << textColor << backgroundColor;
+                box.close();
+                return false;
+            }
+        }
+    }
+    box.close();
+
+    if (!sawExpectedText) {
+        qCritical() << "QA dialog did not expose expected text labels";
+        return false;
+    }
+
+    qInfo() << "QA dialog text checks passed";
+    return true;
+}
+
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("KMiller");
     app.setOrganizationName("DiamondEyesFox");
     app.setApplicationVersion(KMILLER_VERSION_STR);
+    app.setStyleSheet(DialogUtils::readableMessageBoxStyleSheet());
 
     QCommandLineParser parser;
     parser.setApplicationDescription("Finder-style file manager with Miller Columns and Quick Look");
@@ -353,6 +393,12 @@ int main(int argc, char *argv[]) {
     );
     parser.addOption(qaArchiveOption);
 
+    QCommandLineOption qaDialogTextOption(
+        QStringList() << "qa-dialog-text",
+        "Run noninteractive dialog text readability QA and exit."
+    );
+    parser.addOption(qaDialogTextOption);
+
     parser.process(app);
 
     if (parser.isSet(appIdOption)) {
@@ -390,6 +436,10 @@ int main(int argc, char *argv[]) {
 
     if (parser.isSet(qaArchiveOption)) {
         return runQaArchive(parser.value(qaArchiveOption)) ? 0 : 1;
+    }
+
+    if (parser.isSet(qaDialogTextOption)) {
+        return runQaDialogText() ? 0 : 1;
     }
 
     // Normal file manager mode
