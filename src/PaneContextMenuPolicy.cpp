@@ -93,3 +93,46 @@ bool PaneContextMenuPolicy::canCreateNewFolder(const SelectionContext &context) 
 bool PaneContextMenuPolicy::canOpenTerminal(const SelectionContext &context) {
     return !context.inTrash;
 }
+
+PaneContextMenuPolicy::EmptySpaceContext PaneContextMenuPolicy::emptySpaceContext(
+    const QUrl &currentRoot,
+    bool canPaste,
+    bool clipboardIsCut) {
+    EmptySpaceContext context;
+    context.inTrash = currentRoot.scheme() == QLatin1String("trash");
+    context.canPaste = !context.inTrash && canPaste;
+    context.clipboardIsCut = context.canPaste && clipboardIsCut;
+    return context;
+}
+
+PaneContextMenuPolicy::EmptySpaceMenuText PaneContextMenuPolicy::emptySpaceMenuText(const EmptySpaceContext &context) {
+    EmptySpaceMenuText text;
+    text.primaryTrashAction = QStringLiteral("Empty Trash");
+    text.newFolder = QStringLiteral("New Folder");
+    text.newFile = QStringLiteral("New File...");
+    text.openTerminal = QStringLiteral("Open Terminal Here");
+    text.paste = context.clipboardIsCut ? QStringLiteral("Move Items Here") : QStringLiteral("Paste");
+    text.viewMenu = QStringLiteral("View");
+    text.iconsView = QStringLiteral("Icons");
+    text.detailsView = QStringLiteral("Details");
+    text.compactView = QStringLiteral("Compact");
+    text.millerView = QStringLiteral("Miller Columns");
+    text.showHiddenFiles = QStringLiteral("Show Hidden Files");
+    return text;
+}
+
+bool PaneContextMenuPolicy::emptySpaceShowsTrashActions(const EmptySpaceContext &context) {
+    return context.inTrash;
+}
+
+bool PaneContextMenuPolicy::emptySpaceCanCreateItems(const EmptySpaceContext &context) {
+    return !context.inTrash;
+}
+
+bool PaneContextMenuPolicy::emptySpaceCanOpenTerminal(const EmptySpaceContext &context) {
+    return !context.inTrash;
+}
+
+bool PaneContextMenuPolicy::emptySpaceCanPaste(const EmptySpaceContext &context) {
+    return context.canPaste;
+}

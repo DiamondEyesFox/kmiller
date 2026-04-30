@@ -391,6 +391,24 @@ static bool runQaContextMenuPolicy(const QString &fixturePath) {
         return false;
     }
 
+    auto emptyNormal = PaneContextMenuPolicy::emptySpaceContext(rootUrl, true, true);
+    auto emptyNormalText = PaneContextMenuPolicy::emptySpaceMenuText(emptyNormal);
+    if (!PaneContextMenuPolicy::emptySpaceCanCreateItems(emptyNormal)
+        || !PaneContextMenuPolicy::emptySpaceCanOpenTerminal(emptyNormal)
+        || !PaneContextMenuPolicy::emptySpaceCanPaste(emptyNormal)
+        || emptyNormalText.paste != QStringLiteral("Move Items Here")) {
+        qCritical() << "QA empty-space normal policy failed";
+        return false;
+    }
+
+    auto emptyTrash = PaneContextMenuPolicy::emptySpaceContext(QUrl(QStringLiteral("trash:/")), true, true);
+    if (!PaneContextMenuPolicy::emptySpaceShowsTrashActions(emptyTrash)
+        || PaneContextMenuPolicy::emptySpaceCanCreateItems(emptyTrash)
+        || PaneContextMenuPolicy::emptySpaceCanPaste(emptyTrash)) {
+        qCritical() << "QA empty-space trash policy failed";
+        return false;
+    }
+
     qInfo() << "QA context menu policy checks passed";
     return true;
 }

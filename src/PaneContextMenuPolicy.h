@@ -39,6 +39,26 @@ public:
         QString properties;
     };
 
+    struct EmptySpaceContext {
+        bool inTrash = false;
+        bool canPaste = false;
+        bool clipboardIsCut = false;
+    };
+
+    struct EmptySpaceMenuText {
+        QString primaryTrashAction;
+        QString newFolder;
+        QString newFile;
+        QString openTerminal;
+        QString paste;
+        QString viewMenu;
+        QString iconsView;
+        QString detailsView;
+        QString compactView;
+        QString millerView;
+        QString showHiddenFiles;
+    };
+
     static SelectionContext selectionContext(
         const QList<QUrl> &urls,
         const QUrl &currentRoot,
@@ -56,4 +76,11 @@ public:
     static bool canRename(const SelectionContext &context);
     static bool canCreateNewFolder(const SelectionContext &context);
     static bool canOpenTerminal(const SelectionContext &context);
+
+    static EmptySpaceContext emptySpaceContext(const QUrl &currentRoot, bool canPaste, bool clipboardIsCut);
+    static EmptySpaceMenuText emptySpaceMenuText(const EmptySpaceContext &context);
+    static bool emptySpaceShowsTrashActions(const EmptySpaceContext &context);
+    static bool emptySpaceCanCreateItems(const EmptySpaceContext &context);
+    static bool emptySpaceCanOpenTerminal(const EmptySpaceContext &context);
+    static bool emptySpaceCanPaste(const EmptySpaceContext &context);
 };

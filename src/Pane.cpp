@@ -1340,13 +1340,20 @@ void Pane::showEmptySpaceContextMenu(const QPoint &pos, const QUrl &targetFolder
 
     // Determine paste destination - use targetFolder if provided, otherwise currentRoot
     QUrl pasteDestination = targetFolder.isValid() ? targetFolder : currentRoot;
-    const bool inTrash = currentRoot.scheme() == QLatin1String("trash");
+    const QClipboard *clipboard = QGuiApplication::clipboard();
+    const QMimeData *mimeData = clipboard->mimeData();
+    const bool clipboardHasUrls = mimeData && mimeData->hasUrls();
+    const bool clipboardIsCut = clipboardHasUrls && isClipboardCutOperation();
+    const PaneContextMenuPolicy::EmptySpaceContext context =
+        PaneContextMenuPolicy::emptySpaceContext(currentRoot, clipboardHasUrls, clipboardIsCut);
+    const PaneContextMenuPolicy::EmptySpaceMenuText menuText =
+        PaneContextMenuPolicy::emptySpaceMenuText(context);
 
     QMenu menu(this);
 
-    if (inTrash) {
+    if (PaneContextMenuPolicy::emptySpaceShowsTrashActions(context)) {
         // Trash-specific context menu
-        QAction *emptyTrashAction = menu.addAction("Empty Trash");
+        QAction *emptyTrashAction = menu.addAction(menuText.primaryTrashAction);
         connect(emptyTrashAction, &QAction::triggered, this, [this]() {
             auto result = QMessageBox::question(this, "Empty Trash",
                 "Permanently delete all items in the Trash?",
@@ -1357,18 +1364,18 @@ void Pane::showEmptySpaceContextMenu(const QPoint &pos, const QUrl &targetFolder
         });
     } else {
         // Add basic folder operations
-        QAction *newFolderAction = menu.addAction("New Folder");
+        QAction *newFolderAction = menu.addAction(menuText.newFolder);
         newFolderAction->setShortcut(QKeySequence("Ctrl+Shift+N"));
         connect(newFolderAction, &QAction::triggered, this, [this, pasteDestination]() {
             createNewFolderIn(pasteDestination);
         });
 
-        QAction *newFileAction = menu.addAction("New File...");
+        QAction *newFileAction = menu.addAction(menuText.newFile);
         connect(newFileAction, &QAction::triggered, this, [this, pasteDestination]() {
             createNewFileIn(pasteDestination);
         });
 
-        QAction *openTerminalAction = menu.addAction("Open Terminal Here");
+        QAction *openTerminalAction = menu.addAction(menuText.openTerminal);
         connect(openTerminalAction, &QAction::triggered, this, [this, pasteDestination]() {
             openTerminalAt(pasteDestination);
         });
@@ -1376,13 +1383,8 @@ void Pane::showEmptySpaceContextMenu(const QPoint &pos, const QUrl &targetFolder
 
     menu.addSeparator();
 
-    // Add paste if clipboard has URLs (not in trash)
-    const QClipboard *clipboard = QGuiApplication::clipboard();
-    const QMimeData *mimeData = clipboard->mimeData();
-    bool canPaste = !inTrash && mimeData && mimeData->hasUrls();
-    bool isCutOp = canPaste && isClipboardCutOperation();
-    QAction *pasteAction = menu.addAction(isCutOp ? "Move Items Here" : "Paste");
-    pasteAction->setEnabled(canPaste);
+    QAction *pasteAction = menu.addAction(menuText.paste);
+    pasteAction->setEnabled(PaneContextMenuPolicy::emptySpaceCanPaste(context));
     pasteAction->setShortcut(QKeySequence::Paste);
 
     connect(pasteAction, &QAction::triggered, this, [this, pasteDestination]() {
@@ -1392,14 +1394,14 @@ void Pane::showEmptySpaceContextMenu(const QPoint &pos, const QUrl &targetFolder
     menu.addSeparator();
 
     // View options
-    auto *viewMenu = menu.addMenu("View");
-    viewMenu->addAction("Icons", [this]() { setViewMode(Icons); });
-    viewMenu->addAction("Details", [this]() { setViewMode(Details); });
-    viewMenu->addAction("Compact", [this]() { setViewMode(Compact); });
-    viewMenu->addAction("Miller Columns", [this]() { setViewMode(Miller); });
+    auto *viewMenu = menu.addMenu(menuText.viewMenu);
+    viewMenu->addAction(menuText.iconsView, [this]() { setViewMode(Icons); });
+    viewMenu->addAction(menuText.detailsView, [this]() { setViewMode(Details); });
+    viewMenu->addAction(menuText.compactView, [this]() { setViewMode(Compact); });
+    viewMenu->addAction(menuText.millerView, [this]() { setViewMode(Miller); });
 
     viewMenu->addSeparator();
-    QAction *showHiddenAction = viewMenu->addAction("Show Hidden Files");
+    QAction *showHiddenAction = viewMenu->addAction(menuText.showHiddenFiles);
     showHiddenAction->setCheckable(true);
     showHiddenAction->setChecked(m_showHiddenFiles);
     connect(showHiddenAction, &QAction::toggled, this, &Pane::setShowHiddenFiles);
