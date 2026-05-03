@@ -49,6 +49,7 @@ public:
     enum ViewMode { Icons = 0, Details = 1, Compact = 2, Miller = 3 };
     void setViewMode(int idx);
     int currentViewMode() const;
+    bool isSearchResultsActiveForTesting() const;
     void goUp();
     void goHome();
     void goBack();
@@ -168,6 +169,7 @@ private:
     // Search functionality
     class QLineEdit *searchBox = nullptr;
     QUrl m_preSearchUrl;
+    int m_preSearchViewMode = -1;
     QTimer *m_searchDebounce = nullptr;
 
     QSplitter *hsplit = nullptr;        // horizontal splitter: [stack] | [preview]
@@ -177,6 +179,7 @@ private:
     QTreeView *detailsView = nullptr;
     QListView *compactView = nullptr;
     MillerView *miller = nullptr;
+    QTreeView *searchResultsView = nullptr;
 
     QWidget *preview = nullptr;
     QLabel  *previewImage = nullptr;

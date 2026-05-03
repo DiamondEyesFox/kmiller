@@ -57,6 +57,86 @@ dbus-run-session -- \
     XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
     XDG_RUNTIME_DIR="$QA_RUNTIME" \
     QT_QPA_PLATFORM=xcb \
+    "$BIN" --qa-symlink-display-policy \
+  >/tmp/kmiller-qa-symlink-display-policy.stdout 2>/tmp/kmiller-qa-symlink-display-policy.stderr || {
+    echo "QA failed: symlink display policy checks failed" >&2
+    echo "--- stdout ---" >&2
+    cat /tmp/kmiller-qa-symlink-display-policy.stdout >&2 || true
+    echo "--- stderr ---" >&2
+    cat /tmp/kmiller-qa-symlink-display-policy.stderr >&2 || true
+    exit 1
+  }
+
+dbus-run-session -- \
+  xvfb-run -a \
+  env \
+    HOME="$QA_HOME" \
+    XDG_CONFIG_HOME="$QA_CONFIG" \
+    XDG_CACHE_HOME="$QA_CACHE" \
+    XDG_DATA_HOME="$QA_DATA" \
+    XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
+    XDG_RUNTIME_DIR="$QA_RUNTIME" \
+    QT_QPA_PLATFORM=xcb \
+    "$BIN" --qa-search-ui "$QA_DIR" \
+  >/tmp/kmiller-qa-search-ui.stdout 2>/tmp/kmiller-qa-search-ui.stderr || {
+    echo "QA failed: search UI checks failed" >&2
+    echo "--- stdout ---" >&2
+    cat /tmp/kmiller-qa-search-ui.stdout >&2 || true
+    echo "--- stderr ---" >&2
+    cat /tmp/kmiller-qa-search-ui.stderr >&2 || true
+    exit 1
+  }
+
+dbus-run-session -- \
+  xvfb-run -a \
+  env \
+    HOME="$QA_HOME" \
+    XDG_CONFIG_HOME="$QA_CONFIG" \
+    XDG_CACHE_HOME="$QA_CACHE" \
+    XDG_DATA_HOME="$QA_DATA" \
+    XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
+    XDG_RUNTIME_DIR="$QA_RUNTIME" \
+    QT_QPA_PLATFORM=xcb \
+    "$BIN" --qa-file-operation-policy "$QA_DIR" \
+  >/tmp/kmiller-qa-file-operation-policy.stdout 2>/tmp/kmiller-qa-file-operation-policy.stderr || {
+    echo "QA failed: file-operation policy checks failed" >&2
+    echo "--- stdout ---" >&2
+    cat /tmp/kmiller-qa-file-operation-policy.stdout >&2 || true
+    echo "--- stderr ---" >&2
+    cat /tmp/kmiller-qa-file-operation-policy.stderr >&2 || true
+    exit 1
+  }
+
+dbus-run-session -- \
+  xvfb-run -a \
+  env \
+    HOME="$QA_HOME" \
+    XDG_CONFIG_HOME="$QA_CONFIG" \
+    XDG_CACHE_HOME="$QA_CACHE" \
+    XDG_DATA_HOME="$QA_DATA" \
+    XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
+    XDG_RUNTIME_DIR="$QA_RUNTIME" \
+    QT_QPA_PLATFORM=xcb \
+    "$BIN" --qa-archive-policy "$QA_DIR" \
+  >/tmp/kmiller-qa-archive-policy.stdout 2>/tmp/kmiller-qa-archive-policy.stderr || {
+    echo "QA failed: archive policy checks failed" >&2
+    echo "--- stdout ---" >&2
+    cat /tmp/kmiller-qa-archive-policy.stdout >&2 || true
+    echo "--- stderr ---" >&2
+    cat /tmp/kmiller-qa-archive-policy.stderr >&2 || true
+    exit 1
+  }
+
+dbus-run-session -- \
+  xvfb-run -a \
+  env \
+    HOME="$QA_HOME" \
+    XDG_CONFIG_HOME="$QA_CONFIG" \
+    XDG_CACHE_HOME="$QA_CACHE" \
+    XDG_DATA_HOME="$QA_DATA" \
+    XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
+    XDG_RUNTIME_DIR="$QA_RUNTIME" \
+    QT_QPA_PLATFORM=xcb \
     "$BIN" --qa-settings-applier "$QA_DIR" \
   >/tmp/kmiller-qa-settings.stdout 2>/tmp/kmiller-qa-settings.stderr || {
     echo "QA failed: settings applier checks failed" >&2

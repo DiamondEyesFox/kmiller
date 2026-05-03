@@ -12,6 +12,8 @@
 #include "PaneContextMenuPolicy.h"
 #include "PaneSearchPolicy.h"
 #include "PaneSettingsApplier.h"
+#include "PaneArchivePolicy.h"
+#include "SymlinkItemDelegate.h"
 #include <KFilePreviewGenerator>
 
 // Qt Core
@@ -23,7 +25,6 @@
 #include <QProcess>
 #include <QSignalBlocker>
 #include <QSettings>
-#include <algorithm>
 #include <QTimer>
 #include <QStandardPaths>
 #include <QFileSystemModel>
@@ -91,55 +92,6 @@ static bool isArchiveFile(const QString &path) {
     return ArchiveService::canExtractArchive(path);
 }
 
-struct ArchiveFormatOption {
-    QString label;
-    QString extension;
-};
-
-static QList<ArchiveFormatOption> archiveFormatOptions() {
-    return {
-        {QStringLiteral("ZIP (.zip)"), QStringLiteral(".zip")},
-        {QStringLiteral("7-Zip (.7z)"), QStringLiteral(".7z")},
-        {QStringLiteral("Tar (.tar)"), QStringLiteral(".tar")},
-        {QStringLiteral("Tar + gzip (.tar.gz)"), QStringLiteral(".tar.gz")},
-        {QStringLiteral("Tar + bzip2 (.tar.bz2)"), QStringLiteral(".tar.bz2")},
-        {QStringLiteral("Tar + xz (.tar.xz)"), QStringLiteral(".tar.xz")}
-    };
-}
-
-static QStringList knownArchiveExtensions() {
-    QStringList extensions;
-    const QList<ArchiveFormatOption> options = archiveFormatOptions();
-    extensions.reserve(options.size());
-    for (const ArchiveFormatOption &option : options) {
-        extensions.append(option.extension);
-    }
-    extensions << QStringLiteral(".tgz")
-               << QStringLiteral(".tbz2")
-               << QStringLiteral(".tbz")
-               << QStringLiteral(".txz")
-               << QStringLiteral(".rar");
-    std::sort(extensions.begin(), extensions.end(), [](const QString &left, const QString &right) {
-        return left.size() > right.size();
-    });
-    return extensions;
-}
-
-static QString stripKnownArchiveExtension(const QString &name) {
-    const QString lowerName = name.toLower();
-    const QStringList extensions = knownArchiveExtensions();
-    for (const QString &extension : extensions) {
-        if (lowerName.endsWith(extension)) {
-            return name.left(name.size() - extension.size());
-        }
-    }
-    return name;
-}
-
-static int archiveNameSelectionLength(const QString &archiveName) {
-    return stripKnownArchiveExtension(archiveName).size();
-}
-
 static QProgressDialog *createBusyProgressDialog(QWidget *parent,
                                                  const QString &title,
                                                  const QString &labelText) {
@@ -152,33 +104,6 @@ static QProgressDialog *createBusyProgressDialog(QWidget *parent,
     dialog->setAutoReset(false);
     dialog->show();
     return dialog;
-}
-
-static QString uniqueChildPath(const QString &parentDirPath, const QString &preferredName) {
-    QDir parentDir(parentDirPath);
-    QString candidate = preferredName.trimmed();
-    if (candidate.isEmpty()) {
-        candidate = QStringLiteral("Extracted");
-    }
-
-    QString childPath = parentDir.filePath(candidate);
-    int counter = 2;
-    while (QFileInfo::exists(childPath)) {
-        childPath = parentDir.filePath(QStringLiteral("%1 %2").arg(candidate).arg(counter++));
-    }
-    return childPath;
-}
-
-static QString summarizeConflictPaths(const QStringList &relativePaths, int maxItems = 5) {
-    QStringList lines;
-    const int previewCount = qMin(maxItems, relativePaths.size());
-    for (int i = 0; i < previewCount; ++i) {
-        lines.append(relativePaths.at(i));
-    }
-    if (relativePaths.size() > previewCount) {
-        lines.append(QStringLiteral("..."));
-    }
-    return lines.join(QLatin1Char('\n'));
 }
 
 static QPixmap getFileTypeIcon(const QFileInfo &fi, int size = 128) {
@@ -303,6 +228,7 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
     // Search on the right side
     tb->addWidget(new QLabel(" Search "));
     searchBox = new QLineEdit(this);
+    searchBox->setObjectName(QStringLiteral("paneSearchBox"));
     searchBox->setPlaceholderText("Search current folder tree...");
     searchBox->setToolTip("Recursive search. Clear the field to return to the previous folder.");
     searchBox->setFixedWidth(150);
@@ -317,6 +243,7 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
     root->addWidget(tb);
 
     nav = new KUrlNavigator(this);
+    nav->setObjectName(QStringLiteral("paneNavigator"));
     // Finder-like default: always start in clickable breadcrumb mode.
     nav->setUrlEditable(false);
     nav->setShowFullPath(true);
@@ -376,6 +303,25 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
     proxy->setSourceModel(dirModel);
     proxy->setSortFoldersFirst(true);
     proxy->setDynamicSortFilter(true);
+
+    auto paneLinkStateForIndex = [this](const QModelIndex &index) {
+        if (!index.isValid() || index.column() != 0) {
+            return SymlinkItemDelegate::LinkState::None;
+        }
+        const QModelIndex sourceIndex = proxy->mapToSource(index);
+        const KFileItem item = dirModel->itemForIndex(sourceIndex);
+        const QUrl url = item.url();
+        if (!url.isLocalFile()) {
+            return SymlinkItemDelegate::LinkState::None;
+        }
+        const QFileInfo fi(url.toLocalFile());
+        if (!fi.isSymLink()) {
+            return SymlinkItemDelegate::LinkState::None;
+        }
+        return QFileInfo::exists(fi.symLinkTarget())
+            ? SymlinkItemDelegate::LinkState::Link
+            : SymlinkItemDelegate::LinkState::BrokenLink;
+    };
     
     // Connect to model changes for status updates and empty folder overlay
     connect(proxy, &QAbstractItemModel::rowsInserted, this, &Pane::updateStatus);
@@ -390,6 +336,7 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
     iconView->setViewMode(QListView::IconMode);
     iconView->setResizeMode(QListView::Adjust);
     iconView->setModel(proxy);
+    iconView->setItemDelegate(new SymlinkItemDelegate(paneLinkStateForIndex, iconView));
     iconView->setIconSize(QSize(64,64));
     iconView->setEditTriggers(QAbstractItemView::NoEditTriggers);
     iconView->setDragEnabled(true);
@@ -417,6 +364,7 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
 
     detailsView = new QTreeView(this);
     detailsView->setModel(proxy);
+    detailsView->setItemDelegate(new SymlinkItemDelegate(paneLinkStateForIndex, detailsView));
     detailsView->setRootIsDecorated(false);
     detailsView->setAlternatingRowColors(true);
     detailsView->setSortingEnabled(true);
@@ -454,6 +402,7 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
 
     compactView = new QListView(this);
     compactView->setModel(proxy);
+    compactView->setItemDelegate(new SymlinkItemDelegate(paneLinkStateForIndex, compactView));
     compactView->setUniformItemSizes(true);
     compactView->setEditTriggers(QAbstractItemView::NoEditTriggers);
     compactView->setDragEnabled(true);
@@ -466,6 +415,24 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
 
     miller = new MillerView(this);
     stack->addWidget(miller);
+
+    searchResultsView = new QTreeView(this);
+    searchResultsView->setObjectName(QStringLiteral("searchResultsView"));
+    searchResultsView->setModel(proxy);
+    searchResultsView->setItemDelegate(new SymlinkItemDelegate(paneLinkStateForIndex, searchResultsView));
+    searchResultsView->setRootIsDecorated(false);
+    searchResultsView->setAlternatingRowColors(true);
+    searchResultsView->setSortingEnabled(true);
+    searchResultsView->header()->setStretchLastSection(true);
+    searchResultsView->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    searchResultsView->setDragEnabled(true);
+    searchResultsView->setAcceptDrops(true);
+    searchResultsView->setDropIndicatorShown(true);
+    searchResultsView->setDragDropMode(QAbstractItemView::DragDrop);
+    searchResultsView->setDefaultDropAction(Qt::MoveAction);
+    searchResultsView->setContextMenuPolicy(Qt::CustomContextMenu);
+    stack->addWidget(searchResultsView);
+
     // Ensure Ctrl+A selects all in classic views
     for (QAbstractItemView* v : { static_cast<QAbstractItemView*>(iconView), static_cast<QAbstractItemView*>(detailsView), static_cast<QAbstractItemView*>(compactView) }) {
         if (!v) continue;
@@ -552,8 +519,19 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
             // Clear search: navigate back to pre-search URL
             if (m_preSearchUrl.isValid()) {
                 QUrl restoreUrl = m_preSearchUrl;
+                const int restoreViewMode = m_preSearchViewMode;
                 m_preSearchUrl = QUrl();  // clear before navigating to avoid re-saving
+                m_preSearchViewMode = -1;
                 setRoot(restoreUrl);
+                if (restoreViewMode >= Icons && restoreViewMode <= Miller) {
+                    setViewMode(restoreViewMode);
+                    viewBox->setCurrentIndex(restoreViewMode);
+                }
+                QTimer::singleShot(0, searchBox, [this]() {
+                    if (searchBox) {
+                        searchBox->setFocus(Qt::OtherFocusReason);
+                    }
+                });
             }
         } else {
             searchBox->setStyleSheet(PaneSearchPolicy::activeStyleSheet());
@@ -566,9 +544,15 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
         // Save current location before first search
         if (!m_preSearchUrl.isValid()) {
             m_preSearchUrl = currentRoot;
+            m_preSearchViewMode = currentViewMode();
         }
         emit statusChanged(0, 0, 0, PaneSearchPolicy::statusMessage(text));
         setRoot(PaneSearchPolicy::searchUrl(text, m_preSearchUrl));
+        QTimer::singleShot(0, searchBox, [this]() {
+            if (searchBox && !searchBox->text().isEmpty()) {
+                searchBox->setFocus(Qt::OtherFocusReason);
+            }
+        });
     });
     connect(searchBox, &QLineEdit::returnPressed, this, [this](){
         // Immediate search on Enter
@@ -577,10 +561,16 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
         if (text.isEmpty()) return;
         if (!m_preSearchUrl.isValid()) {
             m_preSearchUrl = currentRoot;
+            m_preSearchViewMode = currentViewMode();
         }
         searchBox->setStyleSheet(PaneSearchPolicy::activeStyleSheet());
         emit statusChanged(0, 0, 0, PaneSearchPolicy::statusMessage(text));
         setRoot(PaneSearchPolicy::searchUrl(text, m_preSearchUrl));
+        QTimer::singleShot(0, searchBox, [this]() {
+            if (searchBox && !searchBox->text().isEmpty()) {
+                searchBox->setFocus(Qt::OtherFocusReason);
+            }
+        });
     });
 
     // Selection -> preview (Icons/Details/Compact)
@@ -634,6 +624,7 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
     hookSel(iconView);
     hookSel(detailsView);
     hookSel(compactView);
+    hookSel(searchResultsView);
 
     applyIconSize(64);
     setRoot(startUrl);
@@ -684,10 +675,12 @@ void Pane::applyLocation(const QUrl &url) {
         l->openUrl(url, KDirLister::OpenUrlFlags(KDirLister::Reload));
     }
 
+    if (url.scheme() == QLatin1String("filenamesearch") && searchResultsView) {
+        stack->setCurrentWidget(searchResultsView);
     // Miller view only supports local filesystem paths (QFileSystemModel).
-    // For non-local URLs (trash:/, filenamesearch://, etc.), auto-switch to
-    // Details view which uses KDirModel and handles all KIO protocols.
-    if (!url.isLocalFile() && stack->currentWidget() == miller) {
+    // For other non-local URLs (trash:/, etc.), auto-switch to Details view
+    // which uses KDirModel and handles all KIO protocols.
+    } else if (!url.isLocalFile() && stack->currentWidget() == miller) {
         viewBox->setCurrentIndex(Details);
         setViewMode(Details);
     } else if (miller) {
@@ -701,9 +694,17 @@ void Pane::applyLocation(const QUrl &url) {
 void Pane::setUrl(const QUrl &url) { setRoot(url); }
 
 void Pane::syncNavigatorLocation(const QUrl &url) {
-    if (!nav || nav->locationUrl() == url) return;
+    if (!nav) return;
+    QUrl displayUrl = url;
+    if (url.scheme() == QLatin1String("filenamesearch") && m_preSearchUrl.isValid()) {
+        displayUrl = m_preSearchUrl;
+    }
+    if (nav->locationUrl() == displayUrl) return;
     const QSignalBlocker blocker(nav);
-    nav->setLocationUrl(url);
+    nav->setLocationUrl(displayUrl);
+    if (!m_pathBarEditRequested) {
+        nav->setUrlEditable(false);
+    }
 }
 
 void Pane::setViewMode(int idx) {
@@ -839,7 +840,16 @@ void Pane::goHome() { setRoot(QUrl::fromLocalFile(QDir::homePath())); }
 void Pane::onViewModeChanged(int idx) { setViewMode(idx); }
 
 int Pane::currentViewMode() const {
+    if (stack && stack->currentWidget() == searchResultsView) {
+        return m_preSearchViewMode >= Icons && m_preSearchViewMode <= Miller
+            ? m_preSearchViewMode
+            : viewBox->currentIndex();
+    }
     return stack ? stack->currentIndex() : 0;
+}
+
+bool Pane::isSearchResultsActiveForTesting() const {
+    return stack && stack->currentWidget() == searchResultsView;
 }
 void Pane::onZoomChanged(int val) { applyIconSize(val); }
 void Pane::onNavigatorUrlChanged(const QUrl &url) {
@@ -2250,7 +2260,7 @@ void Pane::compressSelected() {
     QString suggestedBaseName;
     if (urls.size() == 1) {
         QFileInfo fi(urls.first().toLocalFile());
-        suggestedBaseName = stripKnownArchiveExtension(fi.fileName());
+        suggestedBaseName = PaneArchivePolicy::stripKnownArchiveExtension(fi.fileName());
         if (suggestedBaseName.isEmpty()) {
             suggestedBaseName = fi.completeBaseName();
         }
@@ -2258,7 +2268,7 @@ void Pane::compressSelected() {
         suggestedBaseName = QString("%1_files").arg(urls.size());
     }
 
-    const QList<ArchiveFormatOption> formatOptions = archiveFormatOptions();
+    const QList<PaneArchivePolicy::FormatOption> formatOptions = PaneArchivePolicy::formatOptions();
     const QString defaultExtension = ArchiveService::defaultArchiveExtension();
     QString archiveName = suggestedBaseName + defaultExtension;
 
@@ -2291,9 +2301,9 @@ void Pane::compressSelected() {
 
     auto *formLayout = new QFormLayout();
     auto *nameEdit = new QLineEdit(archiveName, &dialog);
-    nameEdit->setSelection(0, archiveNameSelectionLength(archiveName));
+    nameEdit->setSelection(0, PaneArchivePolicy::archiveNameSelectionLength(archiveName));
     auto *formatCombo = new QComboBox(&dialog);
-    for (const ArchiveFormatOption &option : formatOptions) {
+    for (const PaneArchivePolicy::FormatOption &option : formatOptions) {
         formatCombo->addItem(option.label, option.extension);
     }
     const int defaultFormatIndex = qMax(0, formatCombo->findData(defaultExtension));
@@ -2305,9 +2315,9 @@ void Pane::compressSelected() {
 
     auto updateArchiveNameForFormat = [nameEdit, formatCombo]() {
         const QString extension = formatCombo->currentData().toString();
-        const QString baseName = stripKnownArchiveExtension(nameEdit->text().trimmed());
+        const QString baseName = PaneArchivePolicy::stripKnownArchiveExtension(nameEdit->text().trimmed());
         nameEdit->setText(baseName + extension);
-        nameEdit->setSelection(0, archiveNameSelectionLength(nameEdit->text()));
+        nameEdit->setSelection(0, PaneArchivePolicy::archiveNameSelectionLength(nameEdit->text()));
     };
     connect(formatCombo, &QComboBox::currentIndexChanged, &dialog, updateArchiveNameForFormat);
 
@@ -2331,7 +2341,7 @@ void Pane::compressSelected() {
     }
 
     const QString selectedExtension = formatCombo->currentData().toString();
-    const QString archiveBaseName = stripKnownArchiveExtension(nameEdit->text().trimmed()).trimmed();
+    const QString archiveBaseName = PaneArchivePolicy::stripKnownArchiveExtension(nameEdit->text().trimmed()).trimmed();
     if (archiveBaseName.isEmpty()) {
         QMessageBox::warning(this, tr("Invalid Name"), tr("That archive name is not valid."));
         return;
@@ -2418,8 +2428,8 @@ void Pane::extractArchiveToNewFolder(const QUrl &archiveUrl) {
     }
 
     const QFileInfo fi(archiveUrl.toLocalFile());
-    const QString baseFolderName = stripKnownArchiveExtension(fi.fileName());
-    const QString extractDir = uniqueChildPath(fi.absolutePath(), baseFolderName);
+    const QString baseFolderName = PaneArchivePolicy::stripKnownArchiveExtension(fi.fileName());
+    const QString extractDir = PaneArchivePolicy::uniqueChildPath(fi.absolutePath(), baseFolderName);
     runArchiveExtraction(archiveUrl, extractDir);
 }
 
@@ -2466,7 +2476,7 @@ void Pane::runArchiveExtraction(const QUrl &archiveUrl, const QString &extractDi
             QPushButton *cancelButton = qobject_cast<QPushButton*>(conflictDialog.addButton(QMessageBox::Cancel));
             conflictDialog.setDefaultButton(newFolderButton);
 
-            const QString previewText = summarizeConflictPaths(conflicts);
+            const QString previewText = PaneArchivePolicy::summarizeConflictPaths(conflicts);
             if (!previewText.isEmpty()) {
                 conflictDialog.setInformativeText(
                     tr("Choose whether to replace the existing items or extract into a new folder instead.\n\n%1")
@@ -2479,8 +2489,8 @@ void Pane::runArchiveExtraction(const QUrl &archiveUrl, const QString &extractDi
                 return;
             }
             if (conflictDialog.clickedButton() == newFolderButton) {
-                const QString baseFolderName = stripKnownArchiveExtension(fi.fileName());
-                const QString alternateExtractDir = uniqueChildPath(extractDir, baseFolderName);
+                const QString baseFolderName = PaneArchivePolicy::stripKnownArchiveExtension(fi.fileName());
+                const QString alternateExtractDir = PaneArchivePolicy::uniqueChildPath(extractDir, baseFolderName);
                 runArchiveExtraction(archiveUrl, alternateExtractDir);
                 return;
             }

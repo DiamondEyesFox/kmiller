@@ -12,6 +12,29 @@
 
 #include <memory>
 
+static QString duplicateNameForFileInfo(const QFileInfo &fi, int copyNumber) {
+    QString extension = fi.completeSuffix();
+    QString baseName = fi.fileName();
+    if (!extension.isEmpty()) {
+        baseName.chop(extension.size() + 1);
+    }
+
+    if (baseName.isEmpty()) {
+        baseName = fi.fileName();
+        extension.clear();
+    }
+
+    if (copyNumber <= 1) {
+        return extension.isEmpty()
+            ? QStringLiteral("%1 copy").arg(baseName)
+            : QStringLiteral("%1 copy.%2").arg(baseName, extension);
+    }
+
+    return extension.isEmpty()
+        ? QStringLiteral("%1 copy %2").arg(baseName).arg(copyNumber)
+        : QStringLiteral("%1 copy %2.%3").arg(baseName).arg(copyNumber).arg(extension);
+}
+
 QList<QUrl> PaneFileOperationCoordinator::parentDirectoriesForUrls(const QList<QUrl> &urls) {
     QList<QUrl> parents;
     QSet<QString> seen;
@@ -46,20 +69,14 @@ QList<QPair<QUrl, QUrl>> PaneFileOperationCoordinator::duplicateOperationsForUrl
 
         const QString sourcePath = url.toLocalFile();
         const QFileInfo fi(sourcePath);
-        const QString baseName = fi.completeBaseName();
-        const QString extension = fi.suffix();
 
-        QString duplicateName = extension.isEmpty()
-            ? QString("%1 copy").arg(baseName)
-            : QString("%1 copy.%2").arg(baseName, extension);
+        QString duplicateName = duplicateNameForFileInfo(fi, 1);
         QString duplicatePath = fi.absolutePath() + "/" + duplicateName;
 
         int counter = 1;
         while (QFile::exists(duplicatePath)) {
             counter++;
-            duplicateName = extension.isEmpty()
-                ? QString("%1 copy %2").arg(baseName).arg(counter)
-                : QString("%1 copy %2.%3").arg(baseName).arg(counter).arg(extension);
+            duplicateName = duplicateNameForFileInfo(fi, counter);
             duplicatePath = fi.absolutePath() + "/" + duplicateName;
         }
 

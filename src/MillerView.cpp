@@ -1,5 +1,6 @@
 #include "MillerView.h"
 #include "FileOpsService.h"
+#include "SymlinkItemDelegate.h"
 #include <memory>
 #include <QFileSystemModel>
 #include <QFileInfo>
@@ -62,6 +63,20 @@ void MillerView::addColumn(const QUrl &url) {
     model->setFilter(filters);
 
     view->setModel(model);
+    view->setItemDelegate(new SymlinkItemDelegate(
+        [model](const QModelIndex &index) {
+            if (!index.isValid() || index.column() != 0) {
+                return SymlinkItemDelegate::LinkState::None;
+            }
+            const QFileInfo fi = model->fileInfo(index);
+            if (!fi.isSymLink()) {
+                return SymlinkItemDelegate::LinkState::None;
+            }
+            return QFileInfo::exists(fi.symLinkTarget())
+                ? SymlinkItemDelegate::LinkState::Link
+                : SymlinkItemDelegate::LinkState::BrokenLink;
+        },
+        view));
     view->setRootIndex(model->index(rootPath));
     view->setSelectionMode(QAbstractItemView::ExtendedSelection); // allow multi
     view->setSelectionBehavior(QAbstractItemView::SelectRows);

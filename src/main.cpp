@@ -6,8 +6,11 @@
 #include "OpenWithService.h"
 #include "Pane.h"
 #include "PaneContextMenuPolicy.h"
+#include "PaneFileOperationCoordinator.h"
 #include "PaneSearchPolicy.h"
 #include "PaneSettingsApplier.h"
+#include "PaneArchivePolicy.h"
+#include "SymlinkItemDelegate.h"
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QCommandLineOption>
@@ -17,11 +20,14 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
+#include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
 
 #include <KZip>
+#include <KUrlNavigator>
 #include <KIO/CopyJob>
 #include <KIO/DeleteJob>
 #include <KIO/MkdirJob>
@@ -444,6 +450,205 @@ static bool runQaSearchPolicy() {
     return true;
 }
 
+static bool runQaSearchUi(const QString &fixturePath) {
+    QDir fixture(fixturePath);
+    if (!fixture.exists()) {
+        qCritical() << "QA search UI fixture does not exist:" << fixturePath;
+        return false;
+    }
+
+    const QUrl fixtureUrl = QUrl::fromLocalFile(fixture.absolutePath());
+    Pane pane(fixtureUrl);
+    pane.setViewMode(Pane::Miller);
+    pane.show();
+    pane.activateWindow();
+    QCoreApplication::processEvents();
+
+    auto *search = pane.findChild<QLineEdit *>(QStringLiteral("paneSearchBox"));
+    auto *navigator = pane.findChild<KUrlNavigator *>(QStringLiteral("paneNavigator"));
+    if (!search || !navigator) {
+        qCritical() << "QA search UI could not find search box or navigator";
+        return false;
+    }
+
+    search->setFocus(Qt::OtherFocusReason);
+    search->setText(QStringLiteral("needle-kmiller-alpha"));
+
+    QEventLoop loop;
+    QTimer::singleShot(700, &loop, &QEventLoop::quit);
+    loop.exec();
+    QCoreApplication::processEvents();
+
+    if (pane.currentUrl().scheme() != QStringLiteral("filenamesearch")) {
+        qCritical() << "QA search UI did not enter filenamesearch mode:" << pane.currentUrl();
+        return false;
+    }
+    if (navigator->locationUrl().scheme() == QStringLiteral("filenamesearch")) {
+        qCritical() << "QA search UI exposed raw search URL in navigator:" << navigator->locationUrl();
+        return false;
+    }
+    if (!search->hasFocus()) {
+        QWidget *focused = QApplication::focusWidget();
+        qCritical() << "QA search UI lost search focus to:"
+                    << (focused ? focused->metaObject()->className() : "none");
+        return false;
+    }
+    if (!pane.isSearchResultsActiveForTesting()) {
+        qCritical() << "QA search UI did not activate dedicated search results view";
+        return false;
+    }
+    if (pane.currentViewMode() != Pane::Miller) {
+        qCritical() << "QA search UI changed user-facing view mode during search:" << pane.currentViewMode();
+        return false;
+    }
+
+    search->clear();
+    QCoreApplication::processEvents();
+    if (pane.currentUrl().scheme() == QStringLiteral("filenamesearch")) {
+        qCritical() << "QA search UI did not restore original folder after clearing search:" << pane.currentUrl();
+        return false;
+    }
+    if (pane.currentViewMode() != Pane::Miller) {
+        qCritical() << "QA search UI did not restore pre-search view mode:" << pane.currentViewMode();
+        return false;
+    }
+    if (!search->hasFocus()) {
+        QWidget *focused = QApplication::focusWidget();
+        qCritical() << "QA search UI lost focus after clearing search to:"
+                    << (focused ? focused->metaObject()->className() : "none");
+        return false;
+    }
+
+    qInfo() << "QA search UI checks passed";
+    return true;
+}
+
+static bool runQaArchivePolicy(const QString &fixturePath) {
+    QDir fixture(fixturePath);
+    if (!fixture.exists()) {
+        qCritical() << "QA archive policy fixture does not exist:" << fixturePath;
+        return false;
+    }
+
+    if (PaneArchivePolicy::stripKnownArchiveExtension(QStringLiteral("backup.tar.gz")) != QStringLiteral("backup")
+        || PaneArchivePolicy::stripKnownArchiveExtension(QStringLiteral("photos.TGZ")) != QStringLiteral("photos")
+        || PaneArchivePolicy::stripKnownArchiveExtension(QStringLiteral("notes.txt")) != QStringLiteral("notes.txt")) {
+        qCritical() << "QA archive policy extension stripping failed";
+        return false;
+    }
+
+    if (PaneArchivePolicy::archiveNameSelectionLength(QStringLiteral("backup.tar.gz")) != QStringLiteral("backup").size()) {
+        qCritical() << "QA archive policy selection length failed";
+        return false;
+    }
+
+    if (!fixture.mkdir(QStringLiteral("Existing"))) {
+        qCritical() << "QA archive policy failed to create collision folder";
+        return false;
+    }
+
+    const QString unique = PaneArchivePolicy::uniqueChildPath(fixture.absolutePath(), QStringLiteral("Existing"));
+    if (!unique.endsWith(QStringLiteral("Existing 2"))) {
+        qCritical() << "QA archive policy unique child path failed:" << unique;
+        return false;
+    }
+
+    const QString fallback = PaneArchivePolicy::uniqueChildPath(fixture.absolutePath(), QStringLiteral("   "));
+    if (!fallback.endsWith(QStringLiteral("Extracted"))) {
+        qCritical() << "QA archive policy empty-name fallback failed:" << fallback;
+        return false;
+    }
+
+    const QString conflictPreview = PaneArchivePolicy::summarizeConflictPaths(
+        QStringList()
+            << QStringLiteral("one.txt")
+            << QStringLiteral("two.txt")
+            << QStringLiteral("three.txt"),
+        2);
+    if (conflictPreview != QStringLiteral("one.txt\ntwo.txt\n...")) {
+        qCritical() << "QA archive policy conflict summary failed:" << conflictPreview;
+        return false;
+    }
+
+    qInfo() << "QA archive policy checks passed";
+    return true;
+}
+
+static bool runQaFileOperationPolicy(const QString &fixturePath) {
+    QDir fixture(fixturePath);
+    if (!fixture.exists()) {
+        qCritical() << "QA file-operation policy fixture does not exist:" << fixturePath;
+        return false;
+    }
+
+    const QString alpha = fixture.filePath(QStringLiteral("alpha.txt"));
+    const QString alphaCopy = fixture.filePath(QStringLiteral("alpha copy.txt"));
+    const QString tarball = fixture.filePath(QStringLiteral("archive.tar.gz"));
+    const QString dotfile = fixture.filePath(QStringLiteral(".bashrc"));
+    const QString folder = fixture.filePath(QStringLiteral("subdir"));
+
+    QFile alphaCopyFile(alphaCopy);
+    if (!alphaCopyFile.open(QIODevice::WriteOnly)) {
+        qCritical() << "QA file-operation policy failed to create copy collision";
+        return false;
+    }
+    alphaCopyFile.close();
+
+    QFile tarballFile(tarball);
+    if (!tarballFile.open(QIODevice::WriteOnly)) {
+        qCritical() << "QA file-operation policy failed to create tarball";
+        return false;
+    }
+    tarballFile.close();
+
+    QFile dotfileFile(dotfile);
+    if (!dotfileFile.open(QIODevice::WriteOnly)) {
+        qCritical() << "QA file-operation policy failed to create dotfile";
+        return false;
+    }
+    dotfileFile.close();
+
+    const QList<QPair<QUrl, QUrl>> ops = PaneFileOperationCoordinator::duplicateOperationsForUrls({
+        QUrl::fromLocalFile(alpha),
+        QUrl::fromLocalFile(tarball),
+        QUrl::fromLocalFile(dotfile),
+        QUrl::fromLocalFile(folder)
+    });
+
+    QStringList targets;
+    for (const auto &op : ops) {
+        targets.append(QFileInfo(op.second.toLocalFile()).fileName());
+    }
+
+    if (!targets.contains(QStringLiteral("alpha copy 2.txt"))
+        || !targets.contains(QStringLiteral("archive copy.tar.gz"))
+        || !targets.contains(QStringLiteral(".bashrc copy"))
+        || !targets.contains(QStringLiteral("subdir copy"))) {
+        qCritical() << "QA file-operation policy duplicate target names failed:" << targets;
+        return false;
+    }
+
+    qInfo() << "QA file-operation policy checks passed";
+    return true;
+}
+
+static bool runQaSymlinkDisplayPolicy() {
+    if (SymlinkItemDelegate::decoratedText(QStringLiteral("folder"), SymlinkItemDelegate::LinkState::None, 0)
+            != QStringLiteral("folder")
+        || SymlinkItemDelegate::decoratedText(QStringLiteral("folder"), SymlinkItemDelegate::LinkState::Link, 0)
+            != QStringLiteral("folder [link]")
+        || SymlinkItemDelegate::decoratedText(QStringLiteral("folder"), SymlinkItemDelegate::LinkState::BrokenLink, 0)
+            != QStringLiteral("folder [broken link]")
+        || SymlinkItemDelegate::decoratedText(QStringLiteral("folder"), SymlinkItemDelegate::LinkState::Link, 1)
+            != QStringLiteral("folder")) {
+        qCritical() << "QA symlink display policy failed";
+        return false;
+    }
+
+    qInfo() << "QA symlink display policy checks passed";
+    return true;
+}
+
 static bool runQaSettingsApplier(const QString &fixturePath) {
     QDir fixture(fixturePath);
     if (!fixture.exists()) {
@@ -556,6 +761,33 @@ int main(int argc, char *argv[]) {
     );
     parser.addOption(qaSearchPolicyOption);
 
+    QCommandLineOption qaSearchUiOption(
+        QStringList() << "qa-search-ui",
+        "Run noninteractive search focus/navigation UI QA against the given disposable fixture path and exit.",
+        "path"
+    );
+    parser.addOption(qaSearchUiOption);
+
+    QCommandLineOption qaArchivePolicyOption(
+        QStringList() << "qa-archive-policy",
+        "Run noninteractive archive naming/path policy QA against the given disposable fixture path and exit.",
+        "path"
+    );
+    parser.addOption(qaArchivePolicyOption);
+
+    QCommandLineOption qaFileOperationPolicyOption(
+        QStringList() << "qa-file-operation-policy",
+        "Run noninteractive file-operation policy QA against the given disposable fixture path and exit.",
+        "path"
+    );
+    parser.addOption(qaFileOperationPolicyOption);
+
+    QCommandLineOption qaSymlinkDisplayPolicyOption(
+        QStringList() << "qa-symlink-display-policy",
+        "Run noninteractive symlink display policy QA and exit."
+    );
+    parser.addOption(qaSymlinkDisplayPolicyOption);
+
     QCommandLineOption qaSettingsApplierOption(
         QStringList() << "qa-settings-applier",
         "Run noninteractive settings applier QA against the given disposable fixture path and exit.",
@@ -612,6 +844,22 @@ int main(int argc, char *argv[]) {
 
     if (parser.isSet(qaSearchPolicyOption)) {
         return runQaSearchPolicy() ? 0 : 1;
+    }
+
+    if (parser.isSet(qaSearchUiOption)) {
+        return runQaSearchUi(parser.value(qaSearchUiOption)) ? 0 : 1;
+    }
+
+    if (parser.isSet(qaArchivePolicyOption)) {
+        return runQaArchivePolicy(parser.value(qaArchivePolicyOption)) ? 0 : 1;
+    }
+
+    if (parser.isSet(qaFileOperationPolicyOption)) {
+        return runQaFileOperationPolicy(parser.value(qaFileOperationPolicyOption)) ? 0 : 1;
+    }
+
+    if (parser.isSet(qaSymlinkDisplayPolicyOption)) {
+        return runQaSymlinkDisplayPolicy() ? 0 : 1;
     }
 
     if (parser.isSet(qaSettingsApplierOption)) {

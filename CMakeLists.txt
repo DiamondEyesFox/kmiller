@@ -86,6 +86,10 @@ add_executable(kmiller
     src/PaneSearchPolicy.h
     src/PaneSettingsApplier.cpp
     src/PaneSettingsApplier.h
+    src/PaneArchivePolicy.cpp
+    src/PaneArchivePolicy.h
+    src/SymlinkItemDelegate.cpp
+    src/SymlinkItemDelegate.h
     src/ArchiveService.cpp
     src/ArchiveService.h
 )
