@@ -26,7 +26,12 @@
 #include <QUrl>
 #include <QUrlQuery>
 
+#include <cstdio>
+
 #include <KZip>
+#include <KCoreDirLister>
+#include <KDirLister>
+#include <KDirModel>
 #include <KUrlNavigator>
 #include <KIO/CopyJob>
 #include <KIO/DeleteJob>
@@ -175,9 +180,40 @@ static bool runQaUiLogic(const QString &fixturePath) {
 
     MainWindow window(fixtureUrl);
     window.show();
-    QCoreApplication::processEvents();
 
-    qInfo() << "QA UI logic checks passed";
+    // KIO directory listing is asynchronous. Destroying a just-created view
+    // after one event tick can block worker shutdown during its handshake.
+    // Exercise actual completion, not a fixed sleep or a forced-success exit.
+    QEventLoop readyLoop;
+    QTimer poll;
+    QTimer deadline;
+    deadline.setSingleShot(true);
+    bool ready = false;
+    QObject::connect(&poll, &QTimer::timeout, &readyLoop, [&]() {
+        const auto listers = pane.findChildren<KCoreDirLister *>()
+            + window.findChildren<KCoreDirLister *>();
+        for (auto *lister : listers) {
+            if (!lister->isFinished()) return;
+        }
+        const auto models = pane.findChildren<KDirModel *>() + window.findChildren<KDirModel *>();
+        for (auto *model : models) {
+            if (model->dirLister() && !model->dirLister()->isFinished()) {
+                return;
+            }
+        }
+        ready = true;
+        readyLoop.quit();
+    });
+    QObject::connect(&deadline, &QTimer::timeout, &readyLoop, &QEventLoop::quit);
+    poll.start(20);
+    deadline.start(15000);
+    readyLoop.exec();
+    if (!ready) {
+        fprintf(stderr, "QA UI directory listings did not finish within 15 seconds\n");
+        return false;
+    }
+
+    fprintf(stderr, "QA UI logic checks passed\n");
     return true;
 }
 
@@ -682,6 +718,13 @@ static bool runQaSettingsApplier(const QString &fixturePath) {
 }
 
 int main(int argc, char *argv[]) {
+    // KIO threaded local workers can deadlock during immediate view teardown
+    // (directory listings and Places free-space jobs). Use KIO's supported
+    // process isolation by default, before any Qt/KIO initialization. Explicit
+    // administrator/user overrides remain authoritative. This is app-local.
+    if (!qEnvironmentVariableIsSet("KIO_ENABLE_WORKER_THREADS")) {
+        qputenv("KIO_ENABLE_WORKER_THREADS", "0");
+    }
     QApplication app(argc, argv);
     app.setApplicationName("KMiller");
     app.setOrganizationName("DiamondEyesFox");
@@ -692,6 +735,8 @@ int main(int argc, char *argv[]) {
     parser.setApplicationDescription("Finder-style file manager with Miller Columns and Quick Look");
     parser.addVersionOption();
     parser.addHelpOption();
+    QCommandLineOption qaWorkerPolicyOption("qa-worker-policy", "Report effective KIO worker policy without starting file jobs.");
+    parser.addOption(qaWorkerPolicyOption);
 
     // Portal mode option
     QCommandLineOption portalOption(
@@ -796,6 +841,10 @@ int main(int argc, char *argv[]) {
     parser.addOption(qaSettingsApplierOption);
 
     parser.process(app);
+    if (parser.isSet(qaWorkerPolicyOption)) {
+        fprintf(stdout, "KIO_ENABLE_WORKER_THREADS=%s\n", qgetenv("KIO_ENABLE_WORKER_THREADS").constData());
+        return 0;
+    }
 
     if (parser.isSet(appIdOption)) {
         const QString appId = parser.value(appIdOption).trimmed();

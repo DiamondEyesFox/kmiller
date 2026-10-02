@@ -1,9 +1,20 @@
 #ifndef VERSION_H
 #define VERSION_H
 
+#ifndef KMILLER_VERSION_MAJOR
 #define KMILLER_VERSION_MAJOR 5
+#endif
+
+#ifndef KMILLER_VERSION_MINOR
 #define KMILLER_VERSION_MINOR 25
+#endif
+
+#ifndef KMILLER_VERSION_PATCH
 #define KMILLER_VERSION_PATCH 4
+#endif
+
+#ifndef KMILLER_VERSION_STR
 #define KMILLER_VERSION_STR "5.25.4"
+#endif
 
 #endif // VERSION_H

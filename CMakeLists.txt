@@ -1,37 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
 
-# ===== Version detection =====
-# Priority: -DKMILLER_VERSION=...  ->  $KMILLER_VERSION  ->  git describe  ->  release fallback
-set(_VER "")
-if(DEFINED KMILLER_VERSION AND NOT "${KMILLER_VERSION}" STREQUAL "")
-  set(_VER "${KMILLER_VERSION}")
-elseif(DEFINED ENV{KMILLER_VERSION} AND NOT "$ENV{KMILLER_VERSION}" STREQUAL "")
-  set(_VER "$ENV{KMILLER_VERSION}")
-else()
-  execute_process(
-    COMMAND git describe --tags --dirty --always
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-    OUTPUT_VARIABLE _GITVER
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-    ERROR_QUIET)
-  if(_GITVER)
-    set(_VER "${_GITVER}")
-  else()
-    set(_VER "5.25.4")  # release fallback
-  endif()
-endif()
-
-# Normalize git/tag strings like "v5.25-3-g<hash>" into semver "5.25".
-string(REGEX REPLACE "^v" "" _VER "${_VER}")
-string(REGEX MATCH "^[0-9]+(\\.[0-9]+){0,2}" _VER_SEMVER "${_VER}")
-if(_VER_SEMVER)
-  set(_VER "${_VER_SEMVER}")
-else()
-  set(_VER "5.25.4")
-endif()
-
-project(KMiller VERSION ${_VER} LANGUAGES CXX)
-message(STATUS "KMiller version: ${PROJECT_VERSION}")
+# CMake project VERSION is numeric; preserve the full RC/Git release identity.
+include(cmake/KMillerVersion.cmake)
+project(KMiller VERSION ${KMILLER_NUMERIC_VERSION} LANGUAGES CXX)
+message(STATUS "KMiller version: ${KMILLER_RELEASE_VERSION}")
 
 # ===== Build settings =====
 set(CMAKE_CXX_STANDARD 17)
@@ -108,74 +80,104 @@ target_link_libraries(kmiller
     Poppler::Qt6
     KF6::Archive
 )
-
-# ===== Install rules (versioned payload + stable launcher + desktop) =====
+# ===== Install rules =====
 include(GNUInstallDirs)
 
-# Versioned install location: /opt/kmiller/versions/<version>/bin/kmiller
-set(KMILLER_BASE "/opt/kmiller")
-set(KMILLER_VERSIONS_DIR "${KMILLER_BASE}/versions/${PROJECT_VERSION}")
-install(TARGETS kmiller RUNTIME DESTINATION ${KMILLER_VERSIONS_DIR}/bin)
+option(KMILLER_INSTALL_PORTAL "Install experimental xdg-desktop-portal integration files" OFF)
+option(KMILLER_INSTALL_SOURCE_SNAPSHOT "Install source snapshot alongside docs for provenance" OFF)
+set(KMILLER_DOC_DIR "${CMAKE_INSTALL_DOCDIR}" CACHE PATH "KMiller documentation install directory")
 
-# Create/refresh stable launcher symlink at /usr/local/bin/kmiller -> current version
-install(CODE "
-  file(MAKE_DIRECTORY \"/usr/local/bin\")
-  execute_process(COMMAND \"/bin/ln\" -sfn
-                  \"${KMILLER_VERSIONS_DIR}/bin/kmiller\"
-                  \"/usr/local/bin/kmiller\")
-  message(STATUS \"kmiller symlink -> ${KMILLER_VERSIONS_DIR}/bin/kmiller\")
-")
+# Default to normal prefix-aware install behavior. For Cody's local trial launcher,
+# prefer the documented user-local copy flow in INSTALL.md instead of hard-coded
+# /opt, /usr/local, or /usr/share writes during a public build.
+install(TARGETS kmiller RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 # Desktop entry
-install(CODE "
-  file(WRITE \"${CMAKE_BINARY_DIR}/kmiller.desktop\" \"[Desktop Entry]\\nType=Application\\nName=KMiller\\nGenericName=File Manager\\nComment=Finder-style file manager with Miller Columns and Quick Look\\nExec=kmiller %U\\nIcon=kmiller\\nTerminal=false\\nCategories=Qt;KDE;Utility;FileManager;\\nMimeType=inode/directory;\\n\")
-")
-install(FILES ${CMAKE_BINARY_DIR}/kmiller.desktop
-        DESTINATION /usr/local/share/applications)
+set(KMILLER_DESKTOP_FILE "${CMAKE_CURRENT_BINARY_DIR}/kmiller.desktop")
+file(WRITE "${KMILLER_DESKTOP_FILE}" "[Desktop Entry]\nType=Application\nName=KMiller\nGenericName=File Manager\nComment=Miller-columns file manager with Quick Look\nExec=kmiller %U\nIcon=kmiller\nTerminal=false\nCategories=Qt;KDE;Utility;FileManager;\nMimeType=inode/directory;\n")
+install(FILES "${KMILLER_DESKTOP_FILE}"
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
-# --- also install the source snapshot alongside the binary ---
-install(DIRECTORY ${CMAKE_SOURCE_DIR}/src
-        DESTINATION ${KMILLER_VERSIONS_DIR}
-        FILES_MATCHING PATTERN "*.h" PATTERN "*.cpp")
-
-install(FILES ${CMAKE_SOURCE_DIR}/CMakeLists.txt
-        DESTINATION ${KMILLER_VERSIONS_DIR})
-
-# Install patch notes when present
-if(EXISTS ${CMAKE_SOURCE_DIR}/PATCHNOTES.md)
-  install(FILES ${CMAKE_SOURCE_DIR}/PATCHNOTES.md
-          DESTINATION /opt/kmiller
-          RENAME PATCHNOTES-latest.md)
+# Install release/support docs when present.
+foreach(_doc PATCHNOTES.md README.md INSTALL.md TROUBLESHOOTING.md)
+  if(EXISTS ${CMAKE_SOURCE_DIR}/${_doc})
+    install(FILES ${CMAKE_SOURCE_DIR}/${_doc}
+            DESTINATION ${KMILLER_DOC_DIR})
+  endif()
+endforeach()
+set(KMILLER_CURRENT_RELEASE_NOTES "${CMAKE_SOURCE_DIR}/docs/RELEASE_NOTES_${PROJECT_VERSION}.md")
+if(EXISTS ${KMILLER_CURRENT_RELEASE_NOTES})
+  install(FILES ${KMILLER_CURRENT_RELEASE_NOTES}
+          DESTINATION ${KMILLER_DOC_DIR})
 else()
-  message(WARNING "PATCHNOTES.md not found; skipping patch note installation")
+  message(WARNING "Current release notes not found: ${KMILLER_CURRENT_RELEASE_NOTES}")
+endif()
+
+if(EXISTS ${CMAKE_SOURCE_DIR}/docs/RELEASE_CANDIDATE_CHECKLIST.md)
+  install(FILES ${CMAKE_SOURCE_DIR}/docs/RELEASE_CANDIDATE_CHECKLIST.md
+          DESTINATION ${KMILLER_DOC_DIR})
+endif()
+
+if(KMILLER_INSTALL_SOURCE_SNAPSHOT)
+  install(DIRECTORY ${CMAKE_SOURCE_DIR}/src
+          DESTINATION ${KMILLER_DOC_DIR}/source-snapshot
+          FILES_MATCHING PATTERN "*.h" PATTERN "*.cpp")
+  install(FILES ${CMAKE_SOURCE_DIR}/CMakeLists.txt
+          DESTINATION ${KMILLER_DOC_DIR}/source-snapshot)
+  install(DIRECTORY ${CMAKE_SOURCE_DIR}/cmake
+          DESTINATION ${KMILLER_DOC_DIR}/source-snapshot)
 endif()
 
 # ===== FileChooser Portal files =====
-# Portal registration
-if(EXISTS ${CMAKE_SOURCE_DIR}/data/kmiller.portal)
-  install(FILES ${CMAKE_SOURCE_DIR}/data/kmiller.portal
-          DESTINATION /usr/share/xdg-desktop-portal/portals)
-else()
-  message(WARNING "data/kmiller.portal not found; skipping portal file installation")
+# Portal mode is experimental; install only when explicitly requested so normal
+# package/user-local installs do not mutate desktop portal routing unexpectedly.
+if(KMILLER_INSTALL_PORTAL)
+  if(EXISTS ${CMAKE_SOURCE_DIR}/data/kmiller.portal)
+    install(FILES ${CMAKE_SOURCE_DIR}/data/kmiller.portal
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/xdg-desktop-portal/portals)
+  else()
+    message(WARNING "data/kmiller.portal not found; skipping portal file installation")
+  endif()
+
+  if(EXISTS ${CMAKE_SOURCE_DIR}/data/org.freedesktop.impl.portal.desktop.kmiller.service)
+    install(FILES ${CMAKE_SOURCE_DIR}/data/org.freedesktop.impl.portal.desktop.kmiller.service
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/services)
+  else()
+    message(WARNING "portal D-Bus service file not found; skipping service installation")
+  endif()
 endif()
 
-# D-Bus service for portal auto-activation
-if(EXISTS ${CMAKE_SOURCE_DIR}/data/org.freedesktop.impl.portal.desktop.kmiller.service)
-  install(FILES ${CMAKE_SOURCE_DIR}/data/org.freedesktop.impl.portal.desktop.kmiller.service
-          DESTINATION /usr/share/dbus-1/services)
-else()
-  message(WARNING "portal D-Bus service file not found; skipping service installation")
-endif()
-
-# Provide version string to the code as KMILLER_VERSION_STR
-if(NOT DEFINED PROJECT_VERSION)
-  set(PROJECT_VERSION "${KMILLER_VERSION}")
-endif()
-target_compile_definitions(kmiller PRIVATE KMILLER_VERSION_STR="${PROJECT_VERSION}")
+# Full identity includes prerelease and dirty/Git provenance suffixes.
+target_compile_definitions(kmiller PRIVATE KMILLER_VERSION_STR="${KMILLER_RELEASE_VERSION}")
 
 option(KMILLER_ENABLE_TESTS "Enable lightweight smoke tests" ON)
 if(KMILLER_ENABLE_TESTS)
   enable_testing()
+  foreach(_release 5.25.5 5.25.5-rc2 v5.25.5-rc2 5.25.5-8-ge4f2520-dirty)
+    string(REGEX REPLACE "^v" "" _expected "${_release}")
+    add_test(NAME "kmiller_version_${_release}" COMMAND ${CMAKE_COMMAND}
+      "-DVERSION_MODULE=${CMAKE_SOURCE_DIR}/cmake/KMillerVersion.cmake"
+      "-DKMILLER_VERSION=${_release}" -DEXPECT_NUMERIC=5.25.5
+      "-DEXPECT_RELEASE=${_expected}"
+      -P "${CMAKE_SOURCE_DIR}/tests/smoke/version_identity.cmake")
+  endforeach()
+  add_test(NAME kmiller_version_invalid COMMAND ${CMAKE_COMMAND}
+    "-DVERSION_MODULE=${CMAKE_SOURCE_DIR}/cmake/KMillerVersion.cmake"
+    -DKMILLER_VERSION=5.25.5/invalid
+    -P "${CMAKE_SOURCE_DIR}/tests/smoke/version_identity.cmake")
+  set_tests_properties(kmiller_version_invalid PROPERTIES WILL_FAIL TRUE)
+  add_test(NAME kmiller_worker_policy_default COMMAND ${CMAKE_COMMAND} -E env
+    --unset=KIO_ENABLE_WORKER_THREADS QT_QPA_PLATFORM=offscreen
+    $<TARGET_FILE:kmiller> --qa-worker-policy)
+  set_tests_properties(kmiller_worker_policy_default PROPERTIES
+    PASS_REGULAR_EXPRESSION "KIO_ENABLE_WORKER_THREADS=0" TIMEOUT 15)
+  foreach(worker_value IN ITEMS 0 1)
+    add_test(NAME kmiller_worker_policy_override_${worker_value} COMMAND ${CMAKE_COMMAND} -E env
+      KIO_ENABLE_WORKER_THREADS=${worker_value} QT_QPA_PLATFORM=offscreen
+      $<TARGET_FILE:kmiller> --qa-worker-policy)
+    set_tests_properties(kmiller_worker_policy_override_${worker_value} PROPERTIES
+      PASS_REGULAR_EXPRESSION "KIO_ENABLE_WORKER_THREADS=${worker_value}" TIMEOUT 15)
+  endforeach()
   add_test(
     NAME kmiller_linkage_smoke
     COMMAND ${CMAKE_SOURCE_DIR}/tests/smoke/ldd_no_missing.sh $<TARGET_FILE:kmiller>
