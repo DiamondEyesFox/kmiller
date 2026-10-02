@@ -1,4 +1,5 @@
 #include "QuickLookDialog.h"
+#include "PdfPaper.h"
 #include "Pane.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -35,6 +36,10 @@
 #include <QVideoWidget>
 #include <poppler-qt6.h>
 #include <algorithm>
+#include <cmath>
+#include <QScrollBar>
+#include <QResizeEvent>
+#include <QTimer>
 
 static QString formatBytes(qint64 size) {
     const QStringList units = {"bytes", "KB", "MB", "GB", "TB"};
@@ -118,6 +123,7 @@ QuickLookDialog::QuickLookDialog(Pane *parentPane) : QDialog(parentPane), pane(p
 
     // Content stack
     stack = new QStackedWidget(this);
+    stack->setObjectName("quickLookStack");
     stack->setStyleSheet("QStackedWidget { background-color: #1f2127; }");
     layout->addWidget(stack, 1);
 
@@ -128,14 +134,51 @@ QuickLookDialog::QuickLookDialog(Pane *parentPane) : QDialog(parentPane), pane(p
     stack->addWidget(imageLabel);  // 0
 
     // PDF view
-    auto *pdfLabel = new QLabel;
+    auto *pdfPage = new QWidget;
+    auto *pdfLayout = new QVBoxLayout(pdfPage);
+    pdfLayout->setContentsMargins(0, 0, 0, 0);
+    pdfLayout->setSpacing(0);
+    pdfLabel = new QLabel;
+    pdfLabel->setObjectName("quickLookPdfImage");
     pdfLabel->setAlignment(Qt::AlignCenter);
     pdfLabel->setStyleSheet("QLabel { background-color: #1f2127; }");
-    auto *pdfScroll = new QScrollArea;
+    pdfScroll = new QScrollArea;
     pdfScroll->setWidget(pdfLabel);
     pdfScroll->setWidgetResizable(true);
     pdfScroll->setStyleSheet("QScrollArea { background-color: #1f2127; border: none; }");
-    stack->addWidget(pdfScroll);  // 1
+    pdfLayout->addWidget(pdfScroll, 1);
+    auto *pdfControls = new QHBoxLayout;
+    pdfControls->setContentsMargins(8, 4, 8, 4);
+    pdfPreviousButton = new QPushButton(tr("Previous"), pdfPage);
+    pdfNextButton = new QPushButton(tr("Next"), pdfPage);
+    pdfPreviousButton->setObjectName("quickLookPdfPrevious");
+    pdfNextButton->setObjectName("quickLookPdfNext");
+    pdfPreviousButton->setToolTip(tr("Previous PDF page (PageUp)"));
+    pdfNextButton->setToolTip(tr("Next PDF page (PageDown)"));
+    for (auto *button : {pdfPreviousButton, pdfNextButton}) {
+        button->setAutoDefault(false);
+        button->setStyleSheet(
+            "QPushButton { background: #303642; color: #e7eaf0; border: 1px solid #505a6d; border-radius: 4px; padding: 4px 10px; }"
+            "QPushButton:hover { background: #3a4250; }"
+            "QPushButton:disabled { color: #757c88; }");
+    }
+    pdfPageCountLabel = new QLabel(pdfPage);
+    pdfPageCountLabel->setObjectName("quickLookPdfPageCount");
+    pdfPageCountLabel->setStyleSheet("QLabel { color: #c9ced7; font-size: 11px; }");
+    pdfControls->addStretch();
+    pdfControls->addWidget(pdfPreviousButton);
+    pdfControls->addWidget(pdfPageCountLabel);
+    pdfControls->addWidget(pdfNextButton);
+    pdfControls->addStretch();
+    pdfLayout->addLayout(pdfControls);
+    stack->addWidget(pdfPage);  // 1
+    connect(pdfPreviousButton, &QPushButton::clicked, this, [this] { renderPdfPage(pdfPageIndex - 1); });
+    connect(pdfNextButton, &QPushButton::clicked, this, [this] { renderPdfPage(pdfPageIndex + 1); });
+    pdfPageUpShortcut = new QShortcut(QKeySequence(Qt::Key_PageUp), this);
+    pdfPageDownShortcut = new QShortcut(QKeySequence(Qt::Key_PageDown), this);
+    connect(pdfPageUpShortcut, &QShortcut::activated, pdfPreviousButton, &QPushButton::click);
+    connect(pdfPageDownShortcut, &QShortcut::activated, pdfNextButton, &QPushButton::click);
+    resetPdf();
 
     // Text view
     auto *textEdit = new QTextEdit;
@@ -539,21 +582,84 @@ void QuickLookDialog::showImage(const QString &path) {
     stack->setCurrentIndex(0);
 }
 
-void QuickLookDialog::showPdf(const QString &path) {
-    std::unique_ptr<Poppler::Document> doc(Poppler::Document::load(path));
-    if (!doc) { showUnsupported(path, "Unreadable PDF"); return; }
-    doc->setRenderHint(Poppler::Document::Antialiasing);
-    doc->setRenderHint(Poppler::Document::TextAntialiasing);
-    std::unique_ptr<Poppler::Page> page(doc->page(0));
-    if (!page) { showUnsupported(path, "Unreadable PDF page"); return; }
+QuickLookDialog::~QuickLookDialog() = default;
 
-    const QImage img = page->renderToImage(150.0, 150.0);
-    if (img.isNull()) { showUnsupported(path, "Failed to render PDF"); return; }
-    auto *scroll = qobject_cast<QScrollArea*>(stack->widget(1));
-    auto *label = qobject_cast<QLabel*>(scroll->widget());
-    label->setPixmap(QPixmap::fromImage(img));
-    label->adjustSize();
+void QuickLookDialog::resizeEvent(QResizeEvent *event) {
+    QDialog::resizeEvent(event);
+    if (!pdfRenderedImage.isNull() && stack && stack->currentIndex() == 1) {
+        QTimer::singleShot(0, this, [this] { updatePdfDisplay(); });
+    }
+}
+
+void QuickLookDialog::resetPdf() {
+    pdfDocument.reset();
+    pdfRenderedImage = QImage();
+    pdfPageIndex = -1;
+    pdfLabel->clear();
+    pdfPageCountLabel->clear();
+    pdfPreviousButton->setEnabled(false);
+    pdfNextButton->setEnabled(false);
+    pdfPageUpShortcut->setEnabled(false);
+    pdfPageDownShortcut->setEnabled(false);
+}
+
+void QuickLookDialog::showPdf(const QString &path) {
+    pdfDocument = Poppler::Document::load(path);
+    if (!pdfDocument || pdfDocument->isLocked() || pdfDocument->numPages() <= 0) {
+        resetPdf();
+        showUnsupported(path, tr("Unreadable, empty or locked PDF"));
+        return;
+    }
+    pdfDocument->setRenderHint(Poppler::Document::Antialiasing);
+    pdfDocument->setRenderHint(Poppler::Document::TextAntialiasing);
+    renderPdfPage(0);
+}
+
+void QuickLookDialog::renderPdfPage(int index) {
+    if (!pdfDocument || index < 0 || index >= pdfDocument->numPages()) return;
+    // A page never outlives its document, including on the error/reset path.
+    QImage image;
+    {
+        std::unique_ptr<Poppler::Page> page(pdfDocument->page(index));
+        if (page) {
+            const QSizeF points = page->pageSizeF();
+            if (std::isfinite(points.width()) && std::isfinite(points.height()) &&
+                points.width() > 0 && points.height() > 0) {
+                // Preserve the existing 150 DPI preview for ordinary pages, but
+                // cap either edge at 2048 pixels (~16 MiB RGBA per page).
+                const double dpi = std::min(150.0, 2048.0 * 72.0 / std::max(points.width(), points.height()));
+                image = onWhitePdfPaper(page->renderToImage(dpi, dpi));
+            }
+        }
+    }
+    if (image.isNull()) {
+        resetPdf();
+        showUnsupported(currentFilePath, tr("Failed to render PDF page %1").arg(index + 1));
+        return;
+    }
+    pdfPageIndex = index;
+    pdfRenderedImage = image;
+    pdfPageCountLabel->setText(tr("Page %1 of %2").arg(index + 1).arg(pdfDocument->numPages()));
+    pdfPreviousButton->setEnabled(index > 0);
+    pdfNextButton->setEnabled(index + 1 < pdfDocument->numPages());
+    pdfPageUpShortcut->setEnabled(true);
+    pdfPageDownShortcut->setEnabled(true);
     stack->setCurrentIndex(1);
+    updatePdfDisplay();
+    QTimer::singleShot(0, this, [this] { updatePdfDisplay(); });
+    pdfScroll->verticalScrollBar()->setValue(0);
+    pdfScroll->horizontalScrollBar()->setValue(0);
+}
+
+void QuickLookDialog::updatePdfDisplay() {
+    if (pdfRenderedImage.isNull() || !pdfScroll || !pdfScroll->viewport()) return;
+    const QSize available = pdfScroll->viewport()->size();
+    if (available.width() <= 0 || available.height() <= 0) return;
+    QPixmap pixmap = QPixmap::fromImage(pdfRenderedImage);
+    if (pixmap.width() > available.width() || pixmap.height() > available.height()) {
+        pixmap = pixmap.scaled(available, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    pdfLabel->setPixmap(pixmap);
 }
 
 bool QuickLookDialog::showText(const QString &path) {
@@ -841,6 +947,7 @@ void QuickLookDialog::toggleMediaPlayback() {
 }
 
 void QuickLookDialog::showFile(const QString &path) {
+    resetPdf();
     currentFilePath = path;
     QFileInfo fi(path);
     filenameLabel->setText(fi.fileName().isEmpty() ? path : fi.fileName());
@@ -867,7 +974,7 @@ void QuickLookDialog::showFile(const QString &path) {
 
     if (mime.startsWith("image/")) {
         showImage(path);
-    } else if (mime == "application/pdf") {
+    } else if (mime == "application/pdf" || suffix == "pdf") {
         showPdf(path);
     } else if (isVideo) {
         showMedia(path, true);

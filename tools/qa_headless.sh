@@ -81,6 +81,7 @@ run_qa archive "archive checks" --qa-archive "$QA_DIR"
 run_qa open-with "Open With discovery checks" --qa-open-with "$QA_DIR/alpha.txt"
 run_qa ui "UI logic checks" --qa-ui-logic "$QA_DIR"
 run_qa ui-regressions "Miller workflow regressions" --qa-ui-regressions "$QA_DIR"
+run_qa quicklook "Quick Look widget regressions" --qa-quicklook "$QA_DIR"
 
 EXIT_REPEATS="${KMILLER_QA_EXIT_REPEATS:-10}"
 if [[ ! "$EXIT_REPEATS" =~ ^[0-9]+$ ]] || (( EXIT_REPEATS < 1 || EXIT_REPEATS > 100 )); then

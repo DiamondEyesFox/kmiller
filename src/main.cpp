@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 #include "ArchiveService.h"
 #include "UiRegressionQa.h"
+#include "QuickLookQa.h"
 #include "DialogUtils.h"
 #include "FileChooserPortal.h"
 #include "FileOpsService.h"
@@ -1037,6 +1038,8 @@ int main(int argc, char *argv[]) {
     QCommandLineOption qaUiRegressionsOption("qa-ui-regressions",
         "Run Miller-first UI regressions in a disposable fixture.", "path");
     parser.addOption(qaUiRegressionsOption);
+    QCommandLineOption qaQuickLookOption("qa-quicklook", "Run disposable Quick Look widget regressions.", "path");
+    parser.addOption(qaQuickLookOption);
 
     QCommandLineOption qaOpenWithOption(
         QStringList() << "qa-open-with",
@@ -1141,6 +1144,10 @@ int main(int argc, char *argv[]) {
 
     if (parser.isSet(qaFixtureOption)) {
         return runQaFixture(parser.value(qaFixtureOption)) ? 0 : 1;
+    }
+
+    if (parser.isSet(qaQuickLookOption)) {
+        return runQuickLookQa(parser.value(qaQuickLookOption)) ? 0 : 1;
     }
 
     if (parser.isSet(qaUiRegressionsOption)) {

@@ -1,13 +1,18 @@
 #pragma once
 #include <QDialog>
+#include <QImage>
 #include <QString>
 #include <QUrl>
+#include <memory>
+namespace Poppler { class Document; }
 class QStackedWidget;
 class QLabel;
 class QShortcut;
 class QMediaPlayer;
 class QAudioOutput;
 class QImage;
+class QResizeEvent;
+class QScrollArea;
 class QWidget;
 class QVideoWidget;
 class QPushButton;
@@ -18,7 +23,11 @@ class QuickLookDialog : public QDialog {
     Q_OBJECT
 public:
     explicit QuickLookDialog(Pane *parentPane = nullptr);
+    ~QuickLookDialog() override;
     void showFile(const QString &path);
+
+protected:
+    void resizeEvent(QResizeEvent *event) override;
 
 private slots:
     void navigateNext();
@@ -29,6 +38,9 @@ private slots:
 private:
     void showImage(const QString &path);
     void showPdf(const QString &path);
+    void resetPdf();
+    void renderPdfPage(int index);
+    void updatePdfDisplay();
     bool showText(const QString &path);
     void showDirectory(const QString &path);
     void showMedia(const QString &path, bool isVideo);
@@ -42,6 +54,16 @@ private:
     QStackedWidget *stack = nullptr;
     QLabel *filenameLabel = nullptr;
     QLabel *unsupportedLabel = nullptr;
+    std::unique_ptr<Poppler::Document> pdfDocument;
+    QImage pdfRenderedImage;
+    int pdfPageIndex = -1;
+    QLabel *pdfLabel = nullptr;
+    QScrollArea *pdfScroll = nullptr;
+    QLabel *pdfPageCountLabel = nullptr;
+    QPushButton *pdfPreviousButton = nullptr;
+    QPushButton *pdfNextButton = nullptr;
+    QShortcut *pdfPageUpShortcut = nullptr;
+    QShortcut *pdfPageDownShortcut = nullptr;
     QShortcut *escShortcut = nullptr;
     QShortcut *spaceShortcut = nullptr;
     QShortcut *upShortcut = nullptr;

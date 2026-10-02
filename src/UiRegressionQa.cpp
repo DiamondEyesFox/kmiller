@@ -303,6 +303,8 @@ bool runUiRegressionQa(const QString &fixturePath) {
     check(select(fixtureColumn(), pdfPath), "select synthetic PDF in actual Miller preview pane");
     check(until([&] { return !pane->previewImage->pixmap().isNull(); }), "pane PDF image ready");
     const QImage panePdf = pane->previewImage->pixmap().toImage();
+    check(!panePdf.isNull() && panePdf.pixelColor(panePdf.width()/2, panePdf.height()/2) == QColor(Qt::white),
+          "actual preview pane PDF has opaque white unpainted paper");
     check(panePdf.width() <= pane->previewImage->width() && panePdf.height() <= pane->previewImage->height(),
           "actual preview pane PDF fits label without clipping");
     for (const QString &marker : {QStringLiteral("APPROVED"), QStringLiteral("REJECTED")}) {

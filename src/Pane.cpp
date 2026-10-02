@@ -1,5 +1,6 @@
 // Local headers
 #include "Pane.h"
+#include "PdfPaper.h"
 #include "MillerView.h"
 #include "QuickLookDialog.h"
 #include "ThumbCache.h"
@@ -86,8 +87,11 @@
 #include <poppler-qt6.h>
 
 static bool isImageFile(const QString &path) {
+    // Qt's PDF image plugin also reports a readable image format. Route
+    // PDFs through the document renderer rather than bypassing paper handling.
+    if (QFileInfo(path).suffix().compare("pdf", Qt::CaseInsensitive) == 0) return false;
     const QByteArray fmt = QImageReader::imageFormat(path);
-    return !fmt.isEmpty();
+    return !fmt.isEmpty() && fmt.toLower() != "pdf";
 }
 
 static bool isArchiveFile(const QString &path) {
@@ -1083,7 +1087,7 @@ void Pane::updatePreviewForUrl(const QUrl &u) {
             doc->setRenderHint(Poppler::Document::TextAntialiasing);
             std::unique_ptr<Poppler::Page> page(doc->page(0));
             if (page) {
-                QImage img = page->renderToImage(120.0, 120.0);
+                QImage img = onWhitePdfPaper(page->renderToImage(120.0, 120.0));
                 if (!img.isNull()) {
                     previewImage->setPixmap(QPixmap::fromImage(img).scaled(
                         previewImage->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
@@ -1901,7 +1905,7 @@ void Pane::generateThumbnail(const QUrl &url) const {
             doc->setRenderHint(Poppler::Document::TextAntialiasing);
             std::unique_ptr<Poppler::Page> page(doc->page(0));
             if (page) {
-                QImage img = page->renderToImage(96.0, 96.0);
+                QImage img = onWhitePdfPaper(page->renderToImage(96.0, 96.0));
                 if (!img.isNull()) {
                     thumbnail = QPixmap::fromImage(img).scaled(128, 128, Qt::KeepAspectRatio, Qt::SmoothTransformation);
                 }
