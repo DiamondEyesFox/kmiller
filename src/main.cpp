@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 #include "ArchiveService.h"
+#include "UiRegressionQa.h"
 #include "DialogUtils.h"
 #include "FileChooserPortal.h"
 #include "FileOpsService.h"
@@ -1015,6 +1016,10 @@ int main(int argc, char *argv[]) {
         "path"
     );
     parser.addOption(pathOption);
+    parser.addPositionalArgument("path", "Local folder or file to open (a file opens its parent).", "[path]");
+    QCommandLineOption qaStartupLocationOption("qa-startup-location",
+        "Report the resolved normal-startup URL without opening a window.");
+    parser.addOption(qaStartupLocationOption);
 
     QCommandLineOption qaFixtureOption(
         QStringList() << "qa-fixture",
@@ -1029,6 +1034,9 @@ int main(int argc, char *argv[]) {
         "path"
     );
     parser.addOption(qaUiLogicOption);
+    QCommandLineOption qaUiRegressionsOption("qa-ui-regressions",
+        "Run Miller-first UI regressions in a disposable fixture.", "path");
+    parser.addOption(qaUiRegressionsOption);
 
     QCommandLineOption qaOpenWithOption(
         QStringList() << "qa-open-with",
@@ -1135,6 +1143,10 @@ int main(int argc, char *argv[]) {
         return runQaFixture(parser.value(qaFixtureOption)) ? 0 : 1;
     }
 
+    if (parser.isSet(qaUiRegressionsOption)) {
+        return runUiRegressionQa(parser.value(qaUiRegressionsOption)) ? 0 : 1;
+    }
+
     if (parser.isSet(qaUiLogicOption)) {
         return runQaUiLogic(parser.value(qaUiLogicOption)) ? 0 : 1;
     }
@@ -1185,11 +1197,19 @@ int main(int argc, char *argv[]) {
 
     // Normal file manager mode
     QUrl initialUrl = QUrl::fromLocalFile("/");
-    if (parser.isSet(pathOption)) {
-        const QFileInfo fi(parser.value(pathOption));
+    const QStringList positional = parser.positionalArguments();
+    if (positional.size() > 1) parser.showHelp(1);
+    const QString requestedPath = parser.isSet(pathOption) ? parser.value(pathOption)
+        : positional.value(0);
+    if (!requestedPath.isEmpty()) {
+        const QFileInfo fi(requestedPath);
         if (fi.exists()) {
             initialUrl = QUrl::fromLocalFile(fi.isDir() ? fi.absoluteFilePath() : fi.absolutePath());
         }
+    }
+    if (parser.isSet(qaStartupLocationOption)) {
+        fprintf(stdout, "%s\n", qPrintable(initialUrl.toString(QUrl::FullyEncoded)));
+        return 0;
     }
 
     MainWindow w(initialUrl);

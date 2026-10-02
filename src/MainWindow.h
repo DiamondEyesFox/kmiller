@@ -51,6 +51,7 @@ private slots:
     void showAbout();
     void goToFolder();
 private:
+    friend bool runUiRegressionQa(const QString &fixturePath);
     QAction *actPreviewPane = nullptr;
 
     QSplitter *splitter;
@@ -81,6 +82,7 @@ private:
     void buildMenus();
     void refreshAllPanes();
     void loadSettings();
+    void applyPaneSettings(Pane *pane);
     void saveSettings();
     void applyTheme(int theme);
 };

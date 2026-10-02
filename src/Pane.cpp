@@ -25,6 +25,7 @@
 #include <QMimeDatabase>
 #include <QProcess>
 #include <QSignalBlocker>
+#include <QUrlQuery>
 #include <QSettings>
 #include <QTimer>
 #include <QStandardPaths>
@@ -65,7 +66,7 @@
 #include <QStyledItemDelegate>
 #include <QTextEdit>
 #include <QFrame>
-#include <QToolBar>
+#include <QHBoxLayout>
 #include <QTreeView>
 #include <QVBoxLayout>
 
@@ -218,25 +219,28 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0,0,0,0);
 
-    tb = new QToolBar(this);
-    viewBox = new QComboBox(this);
+    // Pane controls are not a main-window toolbar. QMainWindow::restoreState()
+    // must not take this row out of the pane layout when restoring legacy state.
+    tb = new QWidget(this);
+    tb->setObjectName(QStringLiteral("paneControlsRow"));
+    tb->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    auto *controls = new QHBoxLayout(tb);
+    controls->setContentsMargins(4, 2, 4, 2);
+    controls->setSpacing(4);
+    viewBox = new QComboBox(tb);
     viewBox->addItems({"Icons","Details","Compact","Miller"});
-    tb->addWidget(viewBox);
+    controls->addWidget(viewBox);
+    controls->addStretch();
 
-    // Add spacer to push search to the right
-    QWidget *spacer = new QWidget();
-    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    tb->addWidget(spacer);
-    
     // Search on the right side
-    tb->addWidget(new QLabel(" Search "));
+    controls->addWidget(new QLabel(" Search ", tb));
     searchBox = new QLineEdit(this);
     searchBox->setObjectName(QStringLiteral("paneSearchBox"));
     searchBox->setPlaceholderText("Search current folder tree...");
     searchBox->setToolTip("Recursive search. Clear the field to return to the previous folder.");
     searchBox->setFixedWidth(150);
     searchBox->setClearButtonEnabled(true);
-    tb->addWidget(searchBox);
+    controls->addWidget(searchBox);
 
     // Debounce timer for recursive search
     m_searchDebounce = new QTimer(this);
@@ -455,6 +459,7 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
     });
     connect(miller, &MillerView::navigatedTo, this, [this](const QUrl &url){
         if (!url.isValid()) return;
+        m_navigationState.navigateTo(url);
         currentRoot = url;
         syncNavigatorLocation(url);
         emit urlChanged(url);
@@ -658,18 +663,14 @@ void Pane::setRoot(const QUrl &url) {
     // Check local directories before recording history or replacing the view.
     if (url.isLocalFile()) {
         QFileInfo fi(url.toLocalFile());
+        if (!fi.isDir()) {
+            emit statusChanged(0, 0, 0, QString("Directory not found: %1").arg(url.toLocalFile()));
+            syncNavigatorLocation(currentRoot);
+            return;
+        }
         if (fi.exists() && !fi.isReadable()) {
             emit statusChanged(0, 0, 0, QString("Permission denied: %1").arg(url.toLocalFile()));
             return;
-        }
-    }
-
-    // When navigating away from a search URL via non-search means, clear search state
-    if (url.scheme() != QLatin1String("filenamesearch") && m_preSearchUrl.isValid()) {
-        m_preSearchUrl = QUrl();
-        if (searchBox && !searchBox->text().isEmpty()) {
-            const QSignalBlocker blocker(searchBox);
-            searchBox->clear();
         }
     }
 
@@ -678,7 +679,39 @@ void Pane::setRoot(const QUrl &url) {
 }
 
 void Pane::applyLocation(const QUrl &url) {
+    // A history target may have disappeared since the original visit.
+    if (url.isLocalFile() && (!QFileInfo(url.toLocalFile()).isDir()
+                             || !QFileInfo(url.toLocalFile()).isReadable())) {
+        emit statusChanged(0, 0, 0, QString("Directory unavailable: %1").arg(url.toLocalFile()));
+        syncNavigatorLocation(currentRoot);
+        return;
+    }
+    const bool searching = url.scheme() == QLatin1String("filenamesearch");
+    const bool leavingSearch = stack->currentWidget() == searchResultsView && !searching;
+    const int restoreMode = currentViewMode();
+    if (searching) {
+        if (!m_preSearchUrl.isValid()) {
+            m_preSearchViewMode = restoreMode;
+            m_preSearchUrl = QUrl(QUrlQuery(url).queryItemValue(QStringLiteral("url"), QUrl::FullyDecoded));
+        }
+        const QSignalBlocker blocker(searchBox);
+        searchBox->setText(QUrlQuery(url).queryItemValue(QStringLiteral("search"), QUrl::FullyDecoded));
+        searchBox->setStyleSheet(PaneSearchPolicy::activeStyleSheet());
+    } else {
+        m_searchDebounce->stop();
+        m_preSearchUrl = QUrl();
+        m_preSearchViewMode = -1;
+        const QSignalBlocker blocker(searchBox);
+        searchBox->clear();
+        searchBox->setStyleSheet(QString());
+    }
     currentRoot = url;
+    if (leavingSearch) {
+        const int mode = (!url.isLocalFile() && restoreMode == Miller) ? Details : restoreMode;
+        const QSignalBlocker blocker(viewBox);
+        viewBox->setCurrentIndex(mode);
+        stack->setCurrentIndex(mode);
+    }
     if (auto *l = dirModel->dirLister()) {
         l->openUrl(url, KDirLister::OpenUrlFlags(KDirLister::Reload));
     }
@@ -970,6 +1003,12 @@ void Pane::setPreviewVisible(bool on) {
     }
 }
 
+void Pane::ensurePaneControlsVisible() {
+    if (tb) {
+        tb->setVisible(true);
+    }
+}
+
 void Pane::setShowHiddenFiles(bool show) {
     m_showHiddenFiles = show;
     PaneSettingsApplier::applyShowHiddenFiles(dirModel, miller, currentRoot, show);
@@ -1046,7 +1085,8 @@ void Pane::updatePreviewForUrl(const QUrl &u) {
             if (page) {
                 QImage img = page->renderToImage(120.0, 120.0);
                 if (!img.isNull()) {
-                    previewImage->setPixmap(QPixmap::fromImage(img));
+                    previewImage->setPixmap(QPixmap::fromImage(img).scaled(
+                        previewImage->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
                 }
             }
             previewText->setPlainText(fi.fileName());
@@ -1117,6 +1157,7 @@ void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
 
     QAction *actQL = menu.addAction("Quick Look");
     actQL->setShortcut(Qt::Key_Space);
+    actQL->setEnabled(firstUrl.isLocalFile());
 
     menu.addSeparator();
 
@@ -1435,7 +1476,7 @@ void Pane::showEmptySpaceContextMenu(const QPoint &pos, const QUrl &targetFolder
     QAction *showHiddenAction = viewMenu->addAction(menuText.showHiddenFiles);
     showHiddenAction->setCheckable(true);
     showHiddenAction->setChecked(m_showHiddenFiles);
-    connect(showHiddenAction, &QAction::toggled, this, &Pane::setShowHiddenFiles);
+    connect(showHiddenAction, &QAction::toggled, this, &Pane::showHiddenFilesRequested);
 
     menu.exec(globalPos);
 }

@@ -44,6 +44,7 @@ class Pane : public QWidget {
 signals:
     void statusChanged(int totalFiles, int selectedFiles, qint64 selectedSize, const QString &extraInfo = QString());
     void urlChanged(const QUrl &url);
+    void showHiddenFilesRequested(bool show);
 
 public:
     void showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls = QList<QUrl>());
@@ -113,6 +114,11 @@ public:
     // Focus the active view
     void focusView();
 
+    // QMainWindow::restoreState() can hide nested QToolBars that are not part
+    // of the optional main toolbar. Keep the pane's view/search controls
+    // visible after restoring window state.
+    void ensurePaneControlsVisible();
+
     // Refresh directory listing (e.g. after undo/redo)
     void refreshCurrentLocation();
 
@@ -141,6 +147,7 @@ protected:
     bool eventFilter(QObject *obj, QEvent *event) override;
 
 private:
+    friend bool runUiRegressionQa(const QString &fixturePath);
     void syncNavigatorLocation(const QUrl &url);
     void applyLocation(const QUrl &url);
     void applyIconSize(int px);
@@ -171,7 +178,7 @@ private:
     bool shouldNavigateIntoDirectory(const QUrl &url) const;
     void refreshLocation(const QUrl &url);
 
-    QToolBar *tb = nullptr;
+    QWidget *tb = nullptr;
     QComboBox *viewBox = nullptr;
     QSlider *zoom = nullptr;
     KUrlNavigator *nav = nullptr;

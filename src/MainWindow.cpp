@@ -209,9 +209,13 @@ MainWindow::MainWindow(const QUrl &initialUrl, QWidget *parent) : QMainWindow(pa
             splitter->restoreState(settings.value("mainwindow/splitterSizes").toByteArray());
     }
 
-    // Set focus to main view after window is shown
+    // Set focus to the main view after the window is shown. Reassert the
+    // pane-owned controls here because QMainWindow::restoreState() can
+    // incorrectly restore nested QToolBars as hidden alongside the optional
+    // main toolbar.
     QTimer::singleShot(0, this, [this]() {
         if (auto *p = currentPane()) {
+            p->ensurePaneControlsVisible();
             p->focusView();
         }
     });
@@ -219,8 +223,10 @@ MainWindow::MainWindow(const QUrl &initialUrl, QWidget *parent) : QMainWindow(pa
 
 void MainWindow::buildMenus() {
     auto file = menuBar()->addMenu("&File");
-    file->addAction(QIcon::fromTheme("tab-new"), "New Tab\tCtrl+T", this, &MainWindow::newTab);
-    file->addAction(QIcon::fromTheme("tab-close"), "Close Tab\tCtrl+W", this, &MainWindow::closeCurrentTab);
+    actNewTab->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_T));
+    actCloseTab->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_W));
+    file->addAction(actNewTab);
+    file->addAction(actCloseTab);
     file->addSeparator();
     actPrefs = file->addAction(QIcon::fromTheme("configure"), "Preferences…");
     connect(actPrefs, &QAction::triggered, this, &MainWindow::openPreferences);
@@ -372,6 +378,19 @@ void MainWindow::addInitialTab(const QUrl &url) {
 
     // Connect status updates
     connect(p, &Pane::statusChanged, this, &MainWindow::updateStatusBar);
+    connect(p, &Pane::showHiddenFilesRequested, this, [this](bool show) {
+        // The context-menu and menu-bar controls represent the same persisted
+        // window setting. Route both through the QAction so every live pane,
+        // future tabs, and QSettings stay synchronized.
+        if (actShowHidden->isChecked() != show) {
+            actShowHidden->setChecked(show);
+            return;
+        }
+        for (Pane *pane : allPanes()) {
+            pane->setShowHiddenFiles(show);
+        }
+        saveSettings();
+    });
 
     // Update tab title when navigating
     connect(p, &Pane::urlChanged, this, [this, p](const QUrl &newUrl) {
@@ -388,12 +407,7 @@ void MainWindow::addInitialTab(const QUrl &url) {
         }
     });
 
-    // Apply current runtime settings to newly created panes.
-    QSettings settings;
-    p->setShowHiddenFiles(actShowHidden->isChecked());
-    p->setPreviewVisible(actPreviewPane->isChecked());
-    p->setViewMode(settings.value("general/defaultView", 3).toInt());
-    p->setZoomValue(globalZoomSlider->value());
+    applyPaneSettings(p);
 }
 
 void MainWindow::newTab() {
@@ -538,6 +552,18 @@ void MainWindow::updateStatusBar(int totalFiles, int selectedFiles, qint64 selec
     statusLabel->setText(text);
 }
 
+void MainWindow::applyPaneSettings(Pane *p) {
+    const QSettings settings;
+    p->setShowHiddenFiles(actShowHidden->isChecked());
+    p->setPreviewVisible(actPreviewPane->isChecked());
+    p->setViewMode(settings.value("general/defaultView", 3).toInt());
+    p->setZoomValue(globalZoomSlider->value());
+    p->setShowThumbnails(settings.value("view/showThumbnails", true).toBool());
+    p->setShowFileExtensions(settings.value("view/showFileExtensions", true).toBool());
+    p->setMillerColumnWidth(settings.value("view/millerColumnWidth", 200).toInt());
+    p->setFollowSymlinks(settings.value("advanced/followSymlinks", false).toBool());
+}
+
 void MainWindow::loadSettings() {
     QSettings settings;
     
@@ -559,30 +585,13 @@ void MainWindow::loadSettings() {
     bool showPreview = settings.value("general/showPreviewPane", true).toBool();
     actPreviewPane->setChecked(showPreview);
     
-    // Load default view mode
-    int defaultView = settings.value("general/defaultView", 3).toInt();  // Miller Columns by default
-    
     // Load icon size used by status bar zoom slider and pane icon scaling.
     int iconSize = settings.value("view/iconSize", 64).toInt();
     globalZoomSlider->blockSignals(true);
     globalZoomSlider->setValue(iconSize);
     globalZoomSlider->blockSignals(false);
 
-    bool showThumbs = settings.value("view/showThumbnails", true).toBool();
-    bool showExts = settings.value("view/showFileExtensions", true).toBool();
-    int millerWidth = settings.value("view/millerColumnWidth", 200).toInt();
-    bool followSymlinks = settings.value("advanced/followSymlinks", false).toBool();
-
-    for (Pane *p : allPanes()) {
-        p->setShowHiddenFiles(showHidden);
-        p->setPreviewVisible(showPreview);
-        p->setViewMode(defaultView);
-        p->setZoomValue(iconSize);
-        p->setShowThumbnails(showThumbs);
-        p->setShowFileExtensions(showExts);
-        p->setMillerColumnWidth(millerWidth);
-        p->setFollowSymlinks(followSymlinks);
-    }
+    for (Pane *p : allPanes()) applyPaneSettings(p);
     
     // Load and apply theme
     int theme = settings.value("general/theme", 1).toInt();  // Dark theme
@@ -861,9 +870,9 @@ void MainWindow::showAbout() {
 
     // Description
     auto *descLabel = new QLabel(
-        "<p align='center'><b>Finder-style File Manager for Linux</b></p>"
-        "<p align='center'>A modern file manager with Miller columns, QuickLook preview, "
-        "and comprehensive file operations.</p>"
+        "<p align='center'><b>Miller-columns file manager for Linux</b></p>"
+        "<p align='center'>A modern file manager with Miller columns, Quick Look style preview, "
+        "and actively hardened local-file workflows.</p>"
     );
     descLabel->setWordWrap(true);
     layout->addWidget(descLabel);
@@ -876,9 +885,9 @@ void MainWindow::showAbout() {
         "<ul>"
         "<li>Miller column navigation with preview pane</li>"
         "<li>Multiple view modes (Icons, Details, Compact, Miller)</li>"
-        "<li>QuickLook preview with file navigation</li>"
-        "<li>Comprehensive file operations (copy, cut, paste, duplicate)</li>"
-        "<li>Archive support (compress & extract)</li>"
+        "<li>Quick Look preview for images, text, and PDFs</li>"
+        "<li>Everyday local-file operations (copy, move, rename, trash, delete, duplicate)</li>"
+        "<li>Archive support with safety checks for common formats</li>"
         "<li>Smart file type detection and icons</li>"
         "<li>Customizable settings and preferences</li>"
         "<li>Linux desktop integration</li>"
@@ -893,8 +902,8 @@ void MainWindow::showAbout() {
     auto *infoLabel = new QLabel(
         "<p align='center'><small>"
         "Built for Linux with Qt6 and KDE Frameworks<br/>"
-        "System: Linux • Architecture: x86_64<br/>"
-        "Installation: /opt/kmiller/versions/" + QString(KMILLER_VERSION_STR) + "/"
+        "Install: prefix-aware CMake install or user-local trial launcher<br/>"
+        "Portal integration: experimental / opt-in"
         "</small></p>"
     );
     infoLabel->setWordWrap(true);

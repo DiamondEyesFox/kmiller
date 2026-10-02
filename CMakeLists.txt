@@ -25,6 +25,8 @@ find_package(KF6WidgetsAddons REQUIRED)
 # ===== Sources / target =====
 add_executable(kmiller
     src/main.cpp
+    src/UiRegressionQa.cpp
+    src/UiRegressionQa.h
     src/MainWindow.cpp
     src/MainWindow.h
     src/Pane.cpp

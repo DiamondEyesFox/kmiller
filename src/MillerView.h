@@ -9,6 +9,7 @@
 
 class QHBoxLayout;
 class QListView;
+class QScrollArea;
 
 class MillerView : public QWidget {
     Q_OBJECT
@@ -34,15 +35,22 @@ protected:
     bool eventFilter(QObject *obj, QEvent *event) override;
 
 private:
+    friend bool runUiRegressionQa(const QString &fixturePath);
     void addColumn(const QUrl &url);
+    bool enterDirectory(QListView *view, const QString &path);
     void pruneColumnsAfter(QListView *view);
     void typeToSelect(QListView *view, const QString &text);
     void beginInlineRename(QListView *view, const QModelIndex &idx);
 
-    static constexpr int MaxColumns = 20;
+    void revealActiveColumn();
+    void selectBranch(QListView *view, const QString &path);
+    QScrollArea *m_scrollArea = nullptr;
+    QWidget *m_strip = nullptr;
 
     QHBoxLayout *layout = nullptr;
     QVector<QListView*> columns;
+    QPointer<QListView> m_activeColumn;
+    Qt::KeyboardModifiers m_clickModifiers = Qt::NoModifier;
     QUrl root;
     bool m_showHiddenFiles = false;
     bool m_followSymlinks = false;
