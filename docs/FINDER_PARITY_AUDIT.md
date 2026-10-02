@@ -1,19 +1,21 @@
 # KMiller Finder Parity Audit (v5.25.1 working tree)
 
+> Historical February audit, not a current release gate. The percentages below were informal estimates, not measured parity. For the current source/evidence/acceptance distinction see [RC2 assessment](RC2_ASSESSMENT_2026-09-04.md).
+
 Date: 2026-02-14  
 Scope: `/home/diamondeyesfox/kmiller-5.24-hotfix/src`
 
 ## Executive Summary
 
-KMiller now launches reliably on this machine, and this pass fixed several user-facing correctness gaps (tab-strip context menu, horizontal scrollbar theming, right-click selection behavior, file chooser filter enforcement, persistence of core window settings, and Quick Look media preview for audio/video).
+KMiller now launches reliably on this machine, and this pass implemented several user-facing correctness attempts (tab-strip context menu, horizontal scrollbar theming, right-click selection behavior, file chooser filter enforcement, persistence of core window settings, and Quick Look media preview for audio/video). Build/linkage verification exists; visual acceptance must be tracked separately, and the preserved session does not contain a direct acceptance receipt for the horizontal-scrollbar result.
 
 It is still not at Finder parity yet. The biggest remaining gaps are still around file operation UX/safety (progress + undo + conflict resolution), metadata/search depth (tags + smart folders), and runtime wiring for a few saved preferences.
 
-## Fixed In This Pass
+## Implemented In This Pass (acceptance tracked separately)
 
 - **Empty tab-strip right-click menu** with `New Tab` (plus close actions on tab targets): `src/MainWindow.cpp:53`
-- **Horizontal scrollbar theming hardening** for Dark/Finder themes (including nested scroll areas): `src/MainWindow.cpp:534`, `src/MainWindow.cpp:635`
-- **Miller column scrollbar theming** to prevent white bottom bars under local widget styles: `src/MillerView.cpp:69`
+- **Horizontal scrollbar theming hardening attempt** for Dark/Finder themes (including nested scroll areas): `src/MainWindow.cpp:534`, `src/MainWindow.cpp:635`
+- **Miller column scrollbar theming attempt** intended to prevent white bottom bars under local widget styles: `src/MillerView.cpp:69`
 - **Finder-like right-click selection behavior** in Miller and classic views: `src/MillerView.cpp:112`, `src/Pane.cpp:367`
 - **Empty-space New Folder now respects target folder** (important in Miller subcolumns): `src/Pane.cpp:860`, `src/Pane.cpp:1119`
 - **File chooser filter enforcement** in open mode (portal filters now materially affect selection): `src/FileChooserDialog.cpp:276`

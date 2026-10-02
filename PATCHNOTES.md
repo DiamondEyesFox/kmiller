@@ -1,5 +1,24 @@
 # KMiller File Manager - Release Notes
 
+## Version 5.25.5-rc4 (Unreleased Candidate)
+**Accepted local daily driver: October 2026; public release pending**
+
+### Daily-driver and presentation
+- Preserved permanent `/`-rooted Miller ancestry, expandable columns, horizontal strip scrolling, subdued unified scrollbars, and middle-ellipsized long names.
+- Fitted multi-page PDF Quick Look to the viewport and refit pages on resize while retaining navigation and unreadable-document handling.
+- Kept Search Results on the real-folder breadcrumb/view context and restored the prior folder/view when search clears.
+- Made valid and dangling symlinks visible as `[link]` and `[broken link]`.
+- Synchronized right-click hidden-file state with newly opened tabs.
+
+### File-operation and archive trust
+- Accepted native conflict-over-progress stacking on Hyprland with disposable Rename + Undo and Cancel scenarios.
+- Preserved archive originals/recovery behavior and unsafe-path rejection.
+- Presented archive busy progress visibly above KMiller. RC4 uses an honest indeterminate indicator; determinate percentage/current-item reporting remains deferred.
+
+### Release engineering
+- Added prefix-aware private staging with frozen source, CTest, contained QA, linkage/version checks, portal exclusion, checksummed source/stage archives, exact uninstall testing, and private RC3→RC4→RC3 rollback verification.
+- RC4 is not committed, tagged, pushed, packaged for a distribution, or approved for public release yet.
+
 ## Version 5.25.4
 **Released: April 2026**
 
@@ -141,10 +160,10 @@ Development versions establishing core functionality.
 ## System Requirements
 - **OS**: Linux
 - **Dependencies**: Qt6 (Widgets, Multimedia, DBus), KDE Frameworks 6, Poppler-Qt6
-- **Optional**: `7z` or `unrar` for `rar` extraction fallback
+- **RAR**: disabled in RC4 until safe containment can be guaranteed
 
 ## Installation
-KMiller uses versioned installation in `/opt/kmiller/versions/` with symlinks for easy rollback.
+KMiller uses prefix-aware CMake installation. Portal files are opt-in, and Cody-local trials use the backup-first `~/.local/bin/kmiller` flow. See `INSTALL.md` for install, uninstall, rollback, and ABI-recovery procedures.
 
 ---
 *Generated with [Claude Code](https://claude.ai/code)*

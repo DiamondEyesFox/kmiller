@@ -8,6 +8,10 @@ Date: 2026-02-14
 - Quick Look now previews **audio and video** files with playback controls.
 - Finder-style UX polish for tabs, context menus, and selection behavior.
 
+## Verification caveat added 2026-07-22
+
+The horizontal scrollbar selectors below were implemented, built, linkage-smoke-tested, installed to a trial binary, and later carried into commit `bf0d3d34`. The preserved conversation contains no direct visual-acceptance receipt after installation. Treat “Fixed” below as the release's shipped intent, not proof that Cody accepted the visual result. See the project's `KMiller Conversation-to-Artifact Provenance Crosswalk - 2026-07-22.md`.
+
 ## Fixed
 
 - Added tab-strip empty-space right-click context menu with `New Tab`.

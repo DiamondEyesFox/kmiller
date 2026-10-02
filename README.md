@@ -1,0 +1,99 @@
+# KMiller
+
+KMiller is a Qt/KDE Frameworks file manager for Linux focused on Miller-column navigation, Quick Look style previews, and everyday local-file workflows.
+
+Current status: **5.25.5-rc4 is the accepted local daily driver; public release approval remains pending**. KMiller brings Finder-like Miller columns and Quick Look to Linux. Those are its defining workflows; alternative views are secondary. Mature file-operation safety and predictable navigation are release requirements, not a claim to clone every Dolphin feature.
+
+## What works today
+
+- Miller-column folder navigation.
+- Alternative icon, details, compact, and search-results views.
+- Quick Look style previews for images, text, and PDFs.
+- Basic file operations through KDE KIO: copy, move/cut-paste, duplicate, rename, trash, permanent delete, new folder, and new file.
+- Archive create/extract support for common formats through KDE KArchive, with QA coverage for basic extraction, unsafe-path rejection, and replacement cleanup.
+- Open With support with KDE service metadata and GIO/XDG fallback discovery for local files.
+- Symlink labels in the main item views: `[link]` and `[broken link]`.
+- Multi-page PDF Quick Look with fitted page rendering, Previous/Next controls, resize refitting, page counts, and explicit unreadable/locked-document fallback.
+- Native conflict/progress stacking accepted on Hyprland, including Rename + Undo and Cancel scenarios on disposable fixtures.
+- Shared hidden-file settings across right-click View actions and newly opened tabs.
+- Explicit local-files-only pre-release policy: local paths are supported; `trash:/` and internal `filenamesearch:/` views are allowed; other remote/non-local schemes are rejected with a status message instead of being a release claim.
+- Headless QA fixture covering file operations, local-file/unsupported-location policy, archive safety, Open With discovery, search behavior, settings application, dialog text, context-menu policy, symlink labels, and startup smoke.
+
+## Known limitations
+
+Treat these as explicit release limitations:
+
+- Video/audio preview code exists, but codec, playback and target-desktop acceptance remain unverified in this hardening pass.
+- Archive operations present a visible indeterminate busy dialog. Truthful determinate percentage/current-item reporting is deferred for long jobs; progress is not simulated.
+- Long/cross-filesystem cancellation and partial-failure behavior still needs broader real-world validation beyond the accepted conflict/cancel fixtures.
+- Trash undo is wired through KIO, but should still be manually verified in the target desktop session before a public release.
+- Remote/network filesystem browsing and operations are intentionally not release claims for 5.25.5. Unsupported schemes such as `sftp://` and `ftp://` are blocked politely; use Dolphin/Thunar/KIO tools for remote locations.
+- Portal/file-chooser integration exists but is experimental and is not installed by default.
+- Archive extraction uses in-process rollback and retains originals when recovery fails; it is not crash-durable or isolated from concurrent directory edits. RAR and archive/destination symlinks are refused. Compression requires a new output name. Linux `/proc` and `renameat2` are required; unsupported filesystems fail closed. Full directory metadata/xattr preservation is not guaranteed.
+- Advanced Dolphin features such as split panes, content indexing, tags, batch rename, integrated terminal panels, plugins, and network-location management are out of scope for this release candidate.
+
+## Dependencies
+
+Package names vary by distribution. On Arch-style systems the required stack is:
+
+- CMake and a C++17 compiler
+- Qt 6 Widgets, Multimedia, DBus, Concurrent
+- KDE Frameworks 6: KIO and KArchive
+- Poppler Qt6
+- extra-cmake-modules / ECM
+- dbus for QA sessions
+- Optional for GUI smoke tests: Xvfb (`xvfb-run`). If Xvfb is unavailable, `tools/qa_headless.sh` falls back to Qt's `offscreen` platform.
+- RAR fallback is disabled until safe containment can be guaranteed; installing an external helper does not enable it.
+
+## Build
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 4
+./build/kmiller --version
+```
+
+To force a release-candidate version string:
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DKMILLER_VERSION=5.25.5-rc4
+cmake --build build --parallel 4
+```
+
+## Test
+
+```bash
+ctest --test-dir build --output-on-failure
+tools/qa_headless.sh build/kmiller
+```
+
+The headless QA script uses a disposable fixture tree and isolated XDG config/cache/runtime directories.
+
+## Run without installing
+
+```bash
+./build/kmiller --path "$HOME"
+```
+
+## Install, uninstall, and rollback
+
+See [`INSTALL.md`](INSTALL.md).
+
+## Troubleshooting
+
+See [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md).
+
+## Release gate
+
+A release candidate should include:
+
+1. Clean or explained git status.
+2. Backup/rollback path.
+3. Successful build.
+4. Passing CTest linkage smoke.
+5. Passing `tools/qa_headless.sh build/kmiller`.
+6. Manual guided QA on disposable files.
+7. Installed launcher version/linkage verification if refreshing a local launcher.
+8. Accurate release notes and known limitations.
+
+The RC4 change set has completed guided visual/manual acceptance for Miller presentation, PDF Quick Look, archive behavior/presentation, dialog readability, settings/tab inheritance, Search Results, symlink labels, and conflict/progress/undo scenarios. Publication still requires reproducible release packaging, documentation/provenance review, clean-history decisions, and explicit release authorization.
