@@ -41,16 +41,85 @@
 
 static bool waitForJob(KJob *job, const QString &label) {
     if (!job) {
-        qCritical() << "QA failed to create job:" << label;
+        fprintf(stderr, "KMiller QA failed to create job: %s\n", qPrintable(label));
         return false;
     }
 
+    bool finished = false;
     QEventLoop loop;
-    QObject::connect(job, &KJob::result, &loop, &QEventLoop::quit);
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    QObject::connect(job, &KJob::result, &loop, [&]() {
+        finished = true;
+        loop.quit();
+    });
+    QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    timeout.start(15000);
     loop.exec();
 
+    if (!finished) {
+        job->kill(KJob::Quietly);
+        fprintf(stderr, "KMiller QA job timed out: %s\n", qPrintable(label));
+        return false;
+    }
     if (job->error()) {
-        qCritical() << "QA job failed:" << label << job->errorString();
+        fprintf(stderr, "KMiller QA job failed: %s -- %s\n", qPrintable(label), qPrintable(job->errorString()));
+        return false;
+    }
+    return true;
+}
+
+static bool waitForJobFailure(KJob *job, const QString &label) {
+    if (!job) {
+        fprintf(stderr, "KMiller QA failed to create job: %s\n", qPrintable(label));
+        return false;
+    }
+
+    bool finished = false;
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    QObject::connect(job, &KJob::result, &loop, [&]() {
+        finished = true;
+        loop.quit();
+    });
+    QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    timeout.start(15000);
+    loop.exec();
+
+    if (!finished) {
+        job->kill(KJob::Quietly);
+        fprintf(stderr, "KMiller QA job timed out while expecting failure: %s\n", qPrintable(label));
+        return false;
+    }
+    if (!job->error()) {
+        fprintf(stderr, "KMiller QA job unexpectedly succeeded: %s\n", qPrintable(label));
+        return false;
+    }
+    return true;
+}
+
+static bool waitForJobFinished(KJob *job, const QString &label) {
+    if (!job) {
+        fprintf(stderr, "KMiller QA failed to create job: %s\n", qPrintable(label));
+        return false;
+    }
+
+    bool finished = false;
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    QObject::connect(job, &KJob::result, &loop, [&]() {
+        finished = true;
+        loop.quit();
+    });
+    QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    timeout.start(15000);
+    loop.exec();
+
+    if (!finished) {
+        job->kill(KJob::Quietly);
+        fprintf(stderr, "KMiller QA job timed out: %s\n", qPrintable(label));
         return false;
     }
     return true;
@@ -107,6 +176,11 @@ static bool waitForArchiveFailure(ArchiveService *service, const QString &label,
 }
 
 static bool runQaFixture(const QString &fixturePath) {
+    auto qaStep = [](const char *label) {
+        fprintf(stderr, "KMiller QA fixture step: %s\n", label);
+        fflush(stderr);
+    };
+
     QDir fixture(fixturePath);
     if (!fixture.exists()) {
         qCritical() << "QA fixture does not exist:" << fixturePath;
@@ -126,6 +200,7 @@ static bool runQaFixture(const QString &fixturePath) {
         return false;
     }
 
+    qaStep("mkdir");
     if (!waitForJob(FileOpsService::mkdir(QUrl::fromLocalFile(createdDir), nullptr), "mkdir")) {
         return false;
     }
@@ -134,6 +209,7 @@ static bool runQaFixture(const QString &fixturePath) {
         return false;
     }
 
+    qaStep("copy");
     if (!waitForJob(FileOpsService::copy({QUrl::fromLocalFile(alpha)}, QUrl::fromLocalFile(createdDir), nullptr), "copy")) {
         return false;
     }
@@ -142,6 +218,7 @@ static bool runQaFixture(const QString &fixturePath) {
         return false;
     }
 
+    qaStep("copyAs duplicate");
     if (!waitForJob(FileOpsService::copyAs(QUrl::fromLocalFile(alpha), QUrl::fromLocalFile(duplicate), nullptr), "copyAs duplicate")) {
         return false;
     }
@@ -150,6 +227,7 @@ static bool runQaFixture(const QString &fixturePath) {
         return false;
     }
 
+    qaStep("move");
     if (!waitForJob(FileOpsService::move({QUrl::fromLocalFile(duplicate)}, QUrl::fromLocalFile(fixture.filePath("subdir")), nullptr), "move")) {
         return false;
     }
@@ -158,6 +236,7 @@ static bool runQaFixture(const QString &fixturePath) {
         return false;
     }
 
+    qaStep("rename");
     if (!waitForJob(FileOpsService::rename(QUrl::fromLocalFile(beta), QUrl::fromLocalFile(renamed), nullptr), "rename")) {
         return false;
     }
@@ -166,6 +245,7 @@ static bool runQaFixture(const QString &fixturePath) {
         return false;
     }
 
+    qaStep("delete moved duplicate");
     if (!waitForJob(FileOpsService::del({QUrl::fromLocalFile(moved)}, nullptr), "delete moved duplicate")) {
         return false;
     }
@@ -174,7 +254,63 @@ static bool runQaFixture(const QString &fixturePath) {
         return false;
     }
 
-    qInfo() << "QA fixture operations passed";
+    const QString missingSource = fixture.filePath("missing-source.txt");
+    const QString missingDest = fixture.filePath("missing-copy-dest");
+    QDir().mkpath(missingDest);
+    qaStep("copy missing source");
+    if (!waitForJobFailure(
+            FileOpsService::copy({QUrl::fromLocalFile(missingSource)}, QUrl::fromLocalFile(missingDest), nullptr),
+            "copy missing source")) {
+        return false;
+    }
+    if (!QDir(missingDest).entryList(QDir::Files | QDir::NoDotAndDotDot).isEmpty()) {
+        qCritical() << "QA missing-source copy unexpectedly created files";
+        return false;
+    }
+
+    const QString blockedDest = fixture.filePath("blocked-destination");
+    QDir().mkpath(blockedDest);
+    QFile::setPermissions(blockedDest, QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+    qaStep("copy into unwritable destination");
+    const bool blockedCopyFailed = waitForJobFailure(
+        FileOpsService::copy({QUrl::fromLocalFile(alpha)}, QUrl::fromLocalFile(blockedDest), nullptr),
+        "copy into unwritable destination");
+    QFile::setPermissions(blockedDest,
+        QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner |
+        QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup);
+    if (!blockedCopyFailed) {
+        return false;
+    }
+    if (QFileInfo::exists(QDir(blockedDest).filePath("alpha.txt"))) {
+        qCritical() << "QA unwritable destination copy unexpectedly created target";
+        return false;
+    }
+
+    const QString plannedConflictSource = fixture.filePath("copy-conflict.txt");
+    QFile conflictFile(plannedConflictSource);
+    if (!conflictFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        fprintf(stderr, "KMiller QA fixture failed to create duplicate conflict source: %s\n", qPrintable(plannedConflictSource));
+        return false;
+    }
+    conflictFile.write("existing\n");
+    conflictFile.close();
+    const QString plannedFirstCopy = fixture.filePath("copy-conflict copy.txt");
+    QFile plannedCollision(plannedFirstCopy);
+    if (!plannedCollision.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        fprintf(stderr, "KMiller QA fixture failed to create duplicate planning collision: %s\n", qPrintable(plannedFirstCopy));
+        return false;
+    }
+    plannedCollision.write("collision\n");
+    plannedCollision.close();
+    const QList<QPair<QUrl, QUrl>> conflictOps = PaneFileOperationCoordinator::duplicateOperationsForUrls({
+        QUrl::fromLocalFile(plannedConflictSource)
+    });
+    if (conflictOps.size() != 1 || QFileInfo(conflictOps.first().second.toLocalFile()).fileName() != QStringLiteral("copy-conflict copy 2.txt")) {
+        fprintf(stderr, "KMiller QA fixture duplicate planning did not avoid existing conflict target\n");
+        return false;
+    }
+
+    fprintf(stderr, "KMiller QA fixture operations passed\n");
     return true;
 }
 

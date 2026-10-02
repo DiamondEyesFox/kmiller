@@ -19,11 +19,13 @@ public:
     using RefreshCallback = std::function<void(const QUrl &)>;
     using StatusCallback = std::function<void(const QString &)>;
     struct DuplicateResult {
+        // Attempted operations, including failures/cancellation; never queued items.
         int total = 0;
         int failures = 0;
         QString firstError;
     };
     using DuplicateFinishedCallback = std::function<void(const DuplicateResult &)>;
+    using DuplicateJobFactory = std::function<KJob *(const QUrl &, const QUrl &, QObject *)>;
 
     static QList<QUrl> parentDirectoriesForUrls(const QList<QUrl> &urls);
     static QList<QPair<QUrl, QUrl>> duplicateOperationsForUrls(const QList<QUrl> &urls);
@@ -55,8 +57,11 @@ public:
         RefreshCallback refreshLocation,
         StatusCallback showStatus);
 
+    // Factory returns an already scheduled job whose result is emitted asynchronously,
+    // just like FileOpsService::copyAs. The context bounds callbacks and queued work.
     static void runDuplicateOperations(
         QObject *context,
         const QList<QPair<QUrl, QUrl>> &ops,
-        DuplicateFinishedCallback finished);
+        DuplicateFinishedCallback finished,
+        DuplicateJobFactory jobFactory = {});
 };

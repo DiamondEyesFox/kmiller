@@ -4,16 +4,120 @@
 #include <KIO/DeleteJob>
 #include <KIO/FileUndoManager>
 #include <KIO/JobUiDelegateFactory>
+#include <KIO/JobUiDelegate>
 #include <KIO/MkdirJob>
 #include <KIO/OpenUrlJob>
 #include <KIO/Paste>
+#include <KIO/WidgetsAskUserActionHandler>
 #include <KIO/SimpleJob>
 #include <KJobUiDelegate>
 
+#include <KJobWidgets>
+#include <QApplication>
+#include <QDateTime>
+#include <QEvent>
+#include <QPointer>
+#include <QTimer>
+#include <QWindow>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QMimeData>
+#include <QtGlobal>
 #include <QWidget>
+#include <functional>
+#include <utility>
+
+class InvokeWhenExposed final : public QObject {
+public:
+    InvokeWhenExposed(QWindow *window, QObject *parent, std::function<void()> callback)
+        : QObject(parent), m_window(window), m_callback(std::move(callback)) {
+        window->installEventFilter(this);
+        if (window->isExposed()) {
+            scheduleCallback();
+        }
+    }
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override {
+        if (event->type() == QEvent::Expose && m_window && m_window->isExposed()) {
+            scheduleCallback();
+        }
+        return false;
+    }
+
+private:
+    void scheduleCallback() {
+        if (!m_callback) {
+            return;
+        }
+        if (m_window) {
+            m_window->removeEventFilter(this);
+        }
+        auto callback = std::move(m_callback);
+        QTimer::singleShot(0, this, [this, callback = std::move(callback)]() mutable {
+            callback();
+            deleteLater();
+        });
+    }
+
+    QPointer<QWindow> m_window;
+    std::function<void()> m_callback;
+};
+
+class ExposedParentAskUserActionHandler final : public KIO::WidgetsAskUserActionHandler {
+public:
+    using KIO::WidgetsAskUserActionHandler::WidgetsAskUserActionHandler;
+
+    void askUserRename(KJob *job,
+                       const QString &title,
+                       const QUrl &src,
+                       const QUrl &dest,
+                       KIO::RenameDialog_Options options,
+                       KIO::filesize_t sizeSrc,
+                       KIO::filesize_t sizeDest,
+                       const QDateTime &ctimeSrc,
+                       const QDateTime &ctimeDest,
+                       const QDateTime &mtimeSrc,
+                       const QDateTime &mtimeDest) override {
+        QWidget *parent = KJobWidgets::window(job);
+        if (!parent) {
+            KIO::WidgetsAskUserActionHandler::askUserRename(
+                job, title, src, dest, options, sizeSrc, sizeDest,
+                ctimeSrc, ctimeDest, mtimeSrc, mtimeDest);
+            return;
+        }
+
+        parent->winId();
+        QWindow *parentWindow = parent->windowHandle();
+        if (parentWindow->isExposed()) {
+            KIO::WidgetsAskUserActionHandler::askUserRename(
+                job, title, src, dest, options, sizeSrc, sizeDest,
+                ctimeSrc, ctimeDest, mtimeSrc, mtimeDest);
+            return;
+        }
+
+        QPointer<ExposedParentAskUserActionHandler> handler(this);
+        QPointer<KJob> guardedJob(job);
+        new InvokeWhenExposed(parentWindow, this,
+            [handler, guardedJob, title, src, dest, options, sizeSrc, sizeDest,
+             ctimeSrc, ctimeDest, mtimeSrc, mtimeDest] {
+                if (handler && guardedJob) {
+                    handler->KIO::WidgetsAskUserActionHandler::askUserRename(
+                        guardedJob, title, src, dest, options, sizeSrc, sizeDest,
+                        ctimeSrc, ctimeDest, mtimeSrc, mtimeDest);
+                }
+            });
+        parent->show();
+    }
+};
+
+class CopyJobUiDelegate final : public KIO::JobUiDelegate {
+public:
+    explicit CopyJobUiDelegate(QWidget *window)
+        : KIO::JobUiDelegate(KJobUiDelegate::AutoHandlingEnabled,
+                             window,
+                             {new ExposedParentAskUserActionHandler}) {}
+};
 
 template <typename T>
 static T* adoptJobParent(T *job, QObject *parent) {
@@ -24,7 +128,7 @@ static T* adoptJobParent(T *job, QObject *parent) {
 }
 
 template <typename T>
-static T* configureJobUi(T *job, QObject *parent) {
+static T* configureJobUi(T *job, QObject *parent, bool exposeConflictParent = false) {
     job = adoptJobParent(job, parent);
     if (!job) {
         return nullptr;
@@ -35,7 +139,14 @@ static T* configureJobUi(T *job, QObject *parent) {
         window = widget->window();
     }
 
-    if (KJobUiDelegate *delegate = KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, window)) {
+    if (qEnvironmentVariableIsSet("KMILLER_DISABLE_JOB_UI")) {
+        return job;
+    }
+
+    KJobUiDelegate *delegate = exposeConflictParent
+        ? static_cast<KJobUiDelegate *>(new CopyJobUiDelegate(window))
+        : KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, window);
+    if (delegate) {
         job->setUiDelegate(delegate);
     }
 
@@ -43,10 +154,51 @@ static T* configureJobUi(T *job, QObject *parent) {
 }
 
 static KIO::CopyJob* configureCopyJob(KIO::CopyJob *job, QObject *parent) {
-    job = configureJobUi(job, parent);
+    job = configureJobUi(job, parent, true);
     if (job) {
         KIO::FileUndoManager::self()->recordCopyJob(job);
     }
+    return job;
+}
+
+// KIO registers its progress tracker synchronously during job construction.
+// Capture only the fallback widget created by this operation, not a window
+// found later by title/focus (which could belong to a concurrent operation).
+// The private class name is a fail-safe recognition guard, not private API/ABI:
+// if KDE changes it or the result is ambiguous, leave the default UI untouched.
+template <typename Factory>
+static KIO::CopyJob *startCopyJob(Factory create, QObject *parent) {
+    const auto before = QApplication::topLevelWidgets();
+    auto *job = configureCopyJob(create(), parent);
+    if (!job || qEnvironmentVariableIsSet("KMILLER_DISABLE_JOB_UI")) {
+        return job;
+    }
+    QWidget *progress = nullptr;
+    for (auto *candidate : QApplication::topLevelWidgets()) {
+        if (!before.contains(candidate)
+            && candidate->inherits("KWidgetJobTrackerPrivate::ProgressWidget")) {
+            if (progress) {
+                return job; // never associate an ambiguous operation
+            }
+            progress = candidate;
+        }
+    }
+    if (!progress) {
+        return job; // notification-based tracking remains unchanged
+    }
+    if (auto *owner = qobject_cast<QWidget *>(parent)) {
+        owner = owner->window();
+        owner->winId();
+        progress->winId();
+        progress->windowHandle()->setTransientParent(owner->windowHandle());
+    }
+    // Standard KIO rename/skip dialogs now inherit this exact progress window.
+    // No raise(), activateWindow(), setFocus() or WindowStaysOnTopHint.
+    KJobWidgets::setWindow(job, progress);
+    QPointer<QWidget> originalWindow = qobject_cast<QWidget *>(parent);
+    QObject::connect(progress, &QObject::destroyed, job, [job, originalWindow] {
+        KJobWidgets::setWindow(job, originalWindow ? originalWindow->window() : nullptr);
+    });
     return job;
 }
 
@@ -104,19 +256,19 @@ KIO::OpenUrlJob* FileOpsService::openUrl(const QUrl &url, QObject *parent) {
 }
 
 KIO::CopyJob* FileOpsService::copy(const QList<QUrl> &urls, const QUrl &destination, QObject *parent) {
-    return configureCopyJob(KIO::copy(urls, destination), parent);
+    return startCopyJob([&] { return KIO::copy(urls, destination); }, parent);
 }
 
 KIO::CopyJob* FileOpsService::copyAs(const QUrl &src, const QUrl &destination, QObject *parent) {
-    return configureCopyJob(KIO::copyAs(src, destination), parent);
+    return startCopyJob([&] { return KIO::copyAs(src, destination); }, parent);
 }
 
 KIO::CopyJob* FileOpsService::move(const QList<QUrl> &urls, const QUrl &destination, QObject *parent) {
-    return configureCopyJob(KIO::move(urls, destination), parent);
+    return startCopyJob([&] { return KIO::move(urls, destination); }, parent);
 }
 
 KIO::CopyJob* FileOpsService::trash(const QList<QUrl> &urls, QObject *parent) {
-    return configureCopyJob(KIO::trash(urls), parent);
+    return startCopyJob([&] { return KIO::trash(urls); }, parent);
 }
 
 KIO::DeleteJob* FileOpsService::del(const QList<QUrl> &urls, QObject *parent) {

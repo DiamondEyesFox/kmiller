@@ -22,6 +22,7 @@ class QSplitter;
 class QLabel;
 class QTextEdit;
 class QAbstractItemView;
+class QProgressDialog;
 
 class KUrlNavigator;
 class MillerView;
@@ -30,6 +31,12 @@ class ThumbCache;
 class KDirModel;
 class KDirSortFilterProxyModel;
 class KFilePreviewGenerator;
+
+// Shared by archive operations and the UI regression contract. The returned
+// dialog must be a visible window-modal child of the owning top-level window.
+QProgressDialog *createBusyProgressDialog(QWidget *parent,
+                                          const QString &title,
+                                          const QString &labelText);
 
 class Pane : public QWidget {
     Q_OBJECT

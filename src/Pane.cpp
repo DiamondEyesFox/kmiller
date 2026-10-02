@@ -93,13 +93,15 @@ static bool isArchiveFile(const QString &path) {
     return ArchiveService::canExtractArchive(path);
 }
 
-static QProgressDialog *createBusyProgressDialog(QWidget *parent,
-                                                 const QString &title,
-                                                 const QString &labelText) {
-    auto *dialog = new QProgressDialog(labelText, QString(), 0, 0, parent);
+QProgressDialog *createBusyProgressDialog(QWidget *parent,
+                                          const QString &title,
+                                          const QString &labelText) {
+    QWidget *owner = parent ? parent->window() : nullptr;
+    auto *dialog = new QProgressDialog(labelText, QString(), 0, 0, owner);
+    dialog->setObjectName(QStringLiteral("archiveBusyProgress"));
     dialog->setWindowTitle(title);
     dialog->setCancelButton(nullptr);
-    dialog->setWindowModality(Qt::ApplicationModal);
+    dialog->setWindowModality(Qt::WindowModal);
     dialog->setMinimumDuration(0);
     dialog->setAutoClose(false);
     dialog->setAutoReset(false);
@@ -2456,33 +2458,34 @@ void Pane::compressSelected() {
         return;
     }
 
-    if (QFile::exists(archivePath)) {
-        int ret = QMessageBox::question(this, "File Exists",
-                                      QString("Archive '%1' already exists. Overwrite?").arg(archiveName),
-                                      QMessageBox::Yes | QMessageBox::No);
-        if (ret != QMessageBox::Yes) return;
+    if (QFileInfo::exists(archivePath) || QFileInfo(archivePath).isSymLink()) {
+        QMessageBox::warning(this, tr("Archive Already Exists"),
+            tr("Archive '%1' already exists. Choose a new name; compression never overwrites an existing output.").arg(archiveName));
+        return;
     }
 
     QProgressDialog *progress = createBusyProgressDialog(
         this,
         tr("Compressing"),
         tr("Creating \"%1\"...").arg(archiveName));
-    ArchiveService *service = ArchiveService::createArchive(urls, archivePath, this);
-    connect(service, &ArchiveService::finished, this, [this, progress, archiveName](bool success, const QString &errorMessage) {
-        progress->close();
-        progress->deleteLater();
+    QTimer::singleShot(0, this, [this, progress, urls, archivePath, archiveName] {
+        ArchiveService *service = ArchiveService::createArchive(urls, archivePath, this);
+        connect(service, &ArchiveService::finished, this, [this, progress, archiveName](bool success, const QString &errorMessage) {
+            progress->close();
+            progress->deleteLater();
 
-        if (!success) {
-            QMessageBox::warning(
-                this,
-                tr("Compression Failed"),
-                errorMessage.isEmpty()
-                    ? tr("Failed to create archive \"%1\".").arg(archiveName)
-                    : errorMessage);
-            return;
-        }
+            if (!success) {
+                QMessageBox::warning(
+                    this,
+                    tr("Compression Failed"),
+                    errorMessage.isEmpty()
+                        ? tr("Failed to create archive \"%1\".").arg(archiveName)
+                        : errorMessage);
+                return;
+            }
 
-        refreshCurrentLocation();
+            refreshCurrentLocation();
+        });
     });
 }
 
@@ -2600,32 +2603,34 @@ void Pane::runArchiveExtraction(const QUrl &archiveUrl, const QString &extractDi
         this,
         tr("Extracting"),
         tr("Extracting \"%1\"...").arg(fi.fileName()));
-    ArchiveService *service = ArchiveService::extractArchive(archiveUrl, extractDir, conflictPolicy, this);
-    connect(service, &ArchiveService::finished, this, [this, progress, fi, extractDir](bool success, const QString &errorMessage) {
-        progress->close();
-        progress->deleteLater();
+    QTimer::singleShot(0, this, [this, progress, archiveUrl, extractDir, conflictPolicy, fi] {
+        ArchiveService *service = ArchiveService::extractArchive(archiveUrl, extractDir, conflictPolicy, this);
+        connect(service, &ArchiveService::finished, this, [this, progress, fi, extractDir](bool success, const QString &errorMessage) {
+            progress->close();
+            progress->deleteLater();
 
-        if (!success) {
-            QMessageBox::warning(
+            if (!success) {
+                QMessageBox::warning(
+                    this,
+                    tr("Extraction Failed"),
+                    errorMessage.isEmpty()
+                        ? tr("Failed to extract archive \"%1\".").arg(fi.fileName())
+                        : errorMessage);
+                return;
+            }
+
+            const QString cleanExtractDir = QDir::cleanPath(extractDir);
+            const QString cleanCurrentRoot = QDir::cleanPath(currentRoot.toLocalFile());
+            if (cleanExtractDir == cleanCurrentRoot) {
+                refreshCurrentLocation();
+                return;
+            }
+
+            QMessageBox::information(
                 this,
-                tr("Extraction Failed"),
-                errorMessage.isEmpty()
-                    ? tr("Failed to extract archive \"%1\".").arg(fi.fileName())
-                    : errorMessage);
-            return;
-        }
-
-        const QString cleanExtractDir = QDir::cleanPath(extractDir);
-        const QString cleanCurrentRoot = QDir::cleanPath(currentRoot.toLocalFile());
-        if (cleanExtractDir == cleanCurrentRoot) {
-            refreshCurrentLocation();
-            return;
-        }
-
-        QMessageBox::information(
-            this,
-            tr("Extraction Complete"),
-            tr("Extracted \"%1\" to \"%2\".").arg(fi.fileName(), extractDir));
+                tr("Extraction Complete"),
+                tr("Extracted \"%1\" to \"%2\".").arg(fi.fileName(), extractDir));
+        });
     });
 }
 

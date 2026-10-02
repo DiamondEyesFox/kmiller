@@ -20,6 +20,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Multimedia MultimediaWidgets DBus C
 find_package(KF6KIO REQUIRED)               # provides KF6::KIOCore/KIOWidgets/KIOFileWidgets
 find_package(Poppler REQUIRED COMPONENTS Qt6)
 find_package(KF6Archive REQUIRED)
+find_package(KF6WidgetsAddons REQUIRED)
 
 # ===== Sources / target =====
 add_executable(kmiller
@@ -77,6 +78,7 @@ target_link_libraries(kmiller
     Qt6::DBus
     Qt6::Concurrent
     KF6::KIOCore
+    KF6::WidgetsAddons
     KF6::KIOWidgets
     KF6::KIOFileWidgets
     Poppler::Qt6
@@ -155,6 +157,7 @@ target_compile_definitions(kmiller PRIVATE KMILLER_VERSION_STR="${KMILLER_RELEAS
 option(KMILLER_ENABLE_TESTS "Enable lightweight smoke tests" ON)
 if(KMILLER_ENABLE_TESTS)
   enable_testing()
+  add_subdirectory(tests/duplicate_operations)
   add_executable(kmiller_archive_safety tests/archive_safety/regression.cpp src/ArchiveService.h)
   target_link_libraries(kmiller_archive_safety PRIVATE Qt6::Core Qt6::Concurrent KF6::Archive)
   add_test(NAME kmiller_archive_safety COMMAND kmiller_archive_safety)

@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QObject>
+#include <QPointer>
 #include <QSet>
 #include <QString>
 
@@ -200,42 +201,74 @@ void PaneFileOperationCoordinator::watchCopyRefresh(
 void PaneFileOperationCoordinator::runDuplicateOperations(
     QObject *context,
     const QList<QPair<QUrl, QUrl>> &ops,
-    DuplicateFinishedCallback finished) {
+    DuplicateFinishedCallback finished,
+    DuplicateJobFactory jobFactory) {
     if (!context) {
         return;
     }
+    if (!jobFactory) {
+        jobFactory = [](const QUrl &source, const QUrl &destination, QObject *owner) -> KJob * {
+            return FileOpsService::copyAs(source, destination, owner);
+        };
+    }
 
-    struct DuplicateState {
+    struct DuplicateState : std::enable_shared_from_this<DuplicateState> {
+        QPointer<QObject> context;
         QList<QPair<QUrl, QUrl>> ops;
-        int index = 0;
-        int failures = 0;
-        QString firstError;
+        DuplicateResult result;
+        DuplicateFinishedCallback finished;
+        DuplicateJobFactory jobFactory;
+
+        void complete() {
+            if (context && finished) {
+                finished(result);
+            }
+        }
+
+        void runNext() {
+            // Only the active result connection owns the continuation state. There
+            // is no self-owning std::function cycle, even if the context is destroyed.
+            while (context && result.total < ops.size()) {
+                const auto op = ops.at(result.total++);
+                KJob *job = jobFactory(op.first, op.second, context.data());
+                if (!context) {
+                    return;
+                }
+                if (!job) {
+                    ++result.failures;
+                    if (result.firstError.isEmpty()) {
+                        result.firstError = QStringLiteral("Could not start duplicate operation.");
+                    }
+                    continue;
+                }
+                QObject::connect(job, &KJob::result, context.data(),
+                    [state = shared_from_this()](KJob *finishedJob) {
+                        if (finishedJob->error()) {
+                            ++state->result.failures;
+                            if (state->result.firstError.isEmpty()) {
+                                state->result.firstError = finishedJob->errorString();
+                                if (state->result.firstError.isEmpty()
+                                    && finishedJob->error() == KJob::KilledJobError) {
+                                    state->result.firstError = QStringLiteral("Duplicate operation canceled.");
+                                }
+                            }
+                        }
+                        if (finishedJob->error() == KJob::KilledJobError) {
+                            state->complete();
+                        } else {
+                            state->runNext();
+                        }
+                    }, Qt::SingleShotConnection);
+                return;
+            }
+            complete();
+        }
     };
 
     auto state = std::make_shared<DuplicateState>();
+    state->context = context;
     state->ops = ops;
-
-    auto runNext = std::make_shared<std::function<void()>>();
-    *runNext = [context, state, runNext, finished]() {
-        if (state->index >= state->ops.size()) {
-            if (finished) {
-                finished({static_cast<int>(state->ops.size()), state->failures, state->firstError});
-            }
-            return;
-        }
-
-        const auto op = state->ops.at(state->index++);
-        KIO::CopyJob *job = FileOpsService::copyAs(op.first, op.second, context);
-        QObject::connect(job, &KJob::result, context, [state, runNext](KJob *finishedJob) {
-            if (finishedJob->error()) {
-                state->failures++;
-                if (state->firstError.isEmpty()) {
-                    state->firstError = finishedJob->errorString();
-                }
-            }
-            (*runNext)();
-        });
-    };
-
-    (*runNext)();
+    state->finished = std::move(finished);
+    state->jobFactory = std::move(jobFactory);
+    state->runNext();
 }
