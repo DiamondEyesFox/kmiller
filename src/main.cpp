@@ -3,6 +3,7 @@
 #include "DialogUtils.h"
 #include "FileChooserPortal.h"
 #include "FileOpsService.h"
+#include "LocalFilePolicy.h"
 #include "OpenWithService.h"
 #include "Pane.h"
 #include "PaneContextMenuPolicy.h"
@@ -73,6 +74,33 @@ static bool waitForArchive(ArchiveService *service, const QString &label) {
 
     if (!success) {
         qCritical() << "QA archive job failed:" << label << errorMessage;
+        return false;
+    }
+    return true;
+}
+
+static bool waitForArchiveFailure(ArchiveService *service, const QString &label, const QString &expectedErrorFragment = QString()) {
+    if (!service) {
+        qCritical() << "QA failed to create archive service:" << label;
+        return false;
+    }
+
+    bool success = false;
+    QString errorMessage;
+    QEventLoop loop;
+    QObject::connect(service, &ArchiveService::finished, &loop, [&](bool ok, const QString &error) {
+        success = ok;
+        errorMessage = error;
+        loop.quit();
+    });
+    loop.exec();
+
+    if (success) {
+        qCritical() << "QA archive job unexpectedly succeeded:" << label;
+        return false;
+    }
+    if (!expectedErrorFragment.isEmpty() && !errorMessage.contains(expectedErrorFragment, Qt::CaseInsensitive)) {
+        qCritical() << "QA archive failure did not contain expected message:" << label << errorMessage;
         return false;
     }
     return true;
@@ -217,6 +245,64 @@ static bool runQaUiLogic(const QString &fixturePath) {
     return true;
 }
 
+static bool runQaLocalFilePolicy(const QString &fixturePath) {
+    QDir fixture(fixturePath);
+    if (!fixture.exists()) {
+        fprintf(stderr, "KMiller QA local-file policy fixture does not exist: %s\n", qPrintable(fixturePath));
+        return false;
+    }
+
+    const QUrl localUrl = QUrl::fromLocalFile(fixture.absolutePath());
+    const QUrl remoteUrl(QStringLiteral("sftp://example.invalid/home/user"));
+    const QUrl ftpUrl(QStringLiteral("ftp://example.invalid/pub/file.txt"));
+    const QUrl trashUrl(QStringLiteral("trash:/"));
+    const QUrl searchUrl(QStringLiteral("filenamesearch:/?search=alpha&url=file:///tmp&checkContent=no"));
+
+    if (!LocalFilePolicy::isLocalFile(localUrl) || !LocalFilePolicy::canBrowseLocation(localUrl)) {
+        fprintf(stderr, "KMiller QA local-file policy rejected local file URL\n");
+        return false;
+    }
+    if (LocalFilePolicy::isLocalFile(remoteUrl) || LocalFilePolicy::canBrowseLocation(remoteUrl)) {
+        fprintf(stderr, "KMiller QA local-file policy allowed sftp URL\n");
+        return false;
+    }
+    if (LocalFilePolicy::canBrowseLocation(ftpUrl)) {
+        fprintf(stderr, "KMiller QA local-file policy allowed ftp URL\n");
+        return false;
+    }
+    if (!LocalFilePolicy::canBrowseLocation(trashUrl) || !LocalFilePolicy::canBrowseLocation(searchUrl)) {
+        fprintf(stderr, "KMiller QA local-file policy rejected supported internal KIO URL\n");
+        return false;
+    }
+    if (LocalFilePolicy::allLocalFiles({localUrl, remoteUrl})) {
+        fprintf(stderr, "KMiller QA local-file policy treated mixed URL list as local\n");
+        return false;
+    }
+
+    Pane pane(localUrl);
+    QString statusMessage;
+    QObject::connect(&pane, &Pane::statusChanged, &pane, [&](int, int, qint64, const QString &extraInfo) {
+        statusMessage = extraInfo;
+    });
+    pane.setRoot(remoteUrl);
+    if (pane.currentUrl() != localUrl) {
+        fprintf(stderr, "KMiller QA local-file policy navigated to unsupported URL\n");
+        return false;
+    }
+    if (!statusMessage.contains(QStringLiteral("local files only"), Qt::CaseInsensitive)
+        || !statusMessage.contains(QStringLiteral("sftp"), Qt::CaseInsensitive)) {
+        fprintf(stderr, "KMiller QA local-file policy did not report useful unsupported-location status\n");
+        return false;
+    }
+    if (!pane.canBrowseLocationForTesting(trashUrl) || pane.canBrowseLocationForTesting(remoteUrl)) {
+        fprintf(stderr, "KMiller QA pane browse test helper disagrees with policy\n");
+        return false;
+    }
+
+    fprintf(stderr, "KMiller QA local-file policy checks passed\n");
+    return true;
+}
+
 static bool runQaOpenWith(const QString &filePath) {
     const QFileInfo fileInfo(filePath);
     if (!fileInfo.exists() || !fileInfo.isFile()) {
@@ -249,7 +335,8 @@ static bool runQaArchive(const QString &fixturePath) {
     const QString traversalExtractDir = fixture.filePath("archive-traversal-extract");
     const QString escapedPath = fixture.filePath("evil.txt");
     const QString escapedPath2 = fixture.filePath("evil2.txt");
-    const QString absoluteEscapePath = QStringLiteral("/tmp/kmiller-archive-absolute-escape.txt");
+    // Keep even hostile absolute-path probes inside this disposable fixture.
+    const QString absoluteEscapePath = fixture.absoluteFilePath("archive-absolute-escape.txt");
 
     if (!QFileInfo::exists(alpha)) {
         qCritical() << "QA archive fixture missing alpha.txt";
@@ -322,13 +409,15 @@ static bool runQaArchive(const QString &fixturePath) {
         }
     }
 
-    if (!waitForArchive(
+    if (!waitForArchiveFailure(
             ArchiveService::extractArchive(
                 QUrl::fromLocalFile(traversalArchivePath),
                 traversalExtractDir,
                 ArchiveService::ExtractConflictPolicy::KeepExisting,
                 nullptr),
-            "extract traversal zip")) {
+            "reject traversal zip",
+            QStringLiteral("unsafe path"))) {
+        QFile::remove(absoluteEscapePath);
         return false;
     }
     if (QFileInfo::exists(escapedPath) || QFileInfo::exists(escapedPath2) || QFileInfo::exists(absoluteEscapePath)) {
@@ -337,6 +426,38 @@ static bool runQaArchive(const QString &fixturePath) {
         return false;
     }
     QFile::remove(absoluteEscapePath);
+
+    const QString replaceDir = fixture.filePath("archive-replace");
+    QDir().mkpath(replaceDir);
+    const QString replaceTarget = QDir(replaceDir).filePath("alpha.txt");
+    {
+        QFile existing(replaceTarget);
+        if (!existing.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            qCritical() << "QA failed to create archive replace target";
+            return false;
+        }
+        existing.write("old contents\n");
+    }
+
+    if (!waitForArchive(
+            ArchiveService::extractArchive(
+                QUrl::fromLocalFile(archivePath),
+                replaceDir,
+                ArchiveService::ExtractConflictPolicy::ReplaceExisting,
+                nullptr),
+            "replace existing zip entry")) {
+        return false;
+    }
+    QFile replaced(replaceTarget);
+    if (!replaced.open(QIODevice::ReadOnly) || replaced.readAll() != QByteArray("hello\n")) {
+        qCritical() << "QA archive replace did not install expected content";
+        return false;
+    }
+    const QStringList backupDirs = QDir(replaceDir).entryList(QStringList() << QStringLiteral(".kmiller-archive-replace-backup-*"), QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
+    if (!backupDirs.isEmpty()) {
+        qCritical() << "QA archive replace left backup directory behind:" << backupDirs;
+        return false;
+    }
 
     qInfo() << "QA archive checks passed";
     return true;
@@ -827,6 +948,13 @@ int main(int argc, char *argv[]) {
     );
     parser.addOption(qaFileOperationPolicyOption);
 
+    QCommandLineOption qaLocalFilePolicyOption(
+        QStringList() << "qa-local-file-policy",
+        "Run noninteractive local-file/unsupported-location policy QA against the given disposable fixture path and exit.",
+        "path"
+    );
+    parser.addOption(qaLocalFilePolicyOption);
+
     QCommandLineOption qaSymlinkDisplayPolicyOption(
         QStringList() << "qa-symlink-display-policy",
         "Run noninteractive symlink display policy QA and exit."
@@ -905,6 +1033,10 @@ int main(int argc, char *argv[]) {
 
     if (parser.isSet(qaFileOperationPolicyOption)) {
         return runQaFileOperationPolicy(parser.value(qaFileOperationPolicyOption)) ? 0 : 1;
+    }
+
+    if (parser.isSet(qaLocalFilePolicyOption)) {
+        return runQaLocalFilePolicy(parser.value(qaLocalFilePolicyOption)) ? 0 : 1;
     }
 
     if (parser.isSet(qaSymlinkDisplayPolicyOption)) {

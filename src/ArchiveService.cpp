@@ -1,23 +1,33 @@
 #include "ArchiveService.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
-#include <QProcess>
+#include <QTemporaryDir>
+#include <QTemporaryFile>
 #include <QSet>
-#include <QStandardPaths>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <K7Zip>
 #include <KArchive>
 #include <KArchiveEntry>
+#include <KArchiveFile>
 #include <KArchiveDirectory>
 #include <KTar>
 #include <KZip>
 
 #include <memory>
 #include <algorithm>
+#include <vector>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <cerrno>
 
 namespace {
 
@@ -78,9 +88,10 @@ ArchiveFormat archiveFormatForPath(const QString &path) {
     return ArchiveFormat::Unknown;
 }
 
-bool hasRarFallback() {
-    return !QStandardPaths::findExecutable(QStringLiteral("7z")).isEmpty()
-        || !QStandardPaths::findExecutable(QStringLiteral("unrar")).isEmpty();
+// Linux no-replace rename: unlike QFile::rename, never falls back to copying.
+bool renameNoReplace(const QString &from, const QString &to) {
+    return ::syscall(SYS_renameat2, AT_FDCWD, QFile::encodeName(from).constData(),
+                     AT_FDCWD, QFile::encodeName(to).constData(), RENAME_NOREPLACE) == 0;
 }
 
 bool pathExistsOrIsSymlink(const QString &path) {
@@ -259,24 +270,138 @@ QList<ArchiveConflict> listExtractionConflictsImpl(const QString &archivePath,
     return conflicts;
 }
 
-bool removeExistingPath(const QString &path, QString *errorMessage) {
-    const QFileInfo info(path);
-    if (!info.exists() && !info.isSymLink()) {
+bool movePathForArchiveBackup(const QString &sourcePath, const QString &backupPath, QString *errorMessage) {
+    QFileInfo sourceInfo(sourcePath);
+    if (!sourceInfo.exists() && !sourceInfo.isSymLink()) {
         return true;
     }
 
-    bool removed = false;
-    if (info.isSymLink() || !info.isDir()) {
-        removed = QFile::remove(path);
-    } else {
-        QDir dir(path);
-        removed = dir.removeRecursively();
+    QDir backupParent(QFileInfo(backupPath).absolutePath());
+    if (!backupParent.exists() && !backupParent.mkpath(QStringLiteral("."))) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("Could not create archive replacement backup folder.");
+        }
+        return false;
     }
 
-    if (!removed && errorMessage) {
-        *errorMessage = QStringLiteral("Could not replace existing item \"%1\".").arg(path);
+    if (renameNoReplace(sourcePath, backupPath)) {
+        return true;
     }
-    return removed;
+
+    if (errorMessage) {
+        *errorMessage = QStringLiteral("Could not move existing item \"%1\" aside before archive replacement.").arg(sourcePath);
+    }
+    return false;
+}
+
+bool restoreArchiveBackups(const QList<QPair<QString, QString>> &backups, QString *errorMessage) {
+    bool ok = true;
+    for (auto it = backups.crbegin(); it != backups.crend(); ++it) {
+        const QString originalPath = it->first;
+        const QString backupPath = it->second;
+
+        if (!pathExistsOrIsSymlink(backupPath)) {
+            continue;
+        }
+
+        // Never delete an unexpected destination to recover an original.
+        if (!renameNoReplace(backupPath, originalPath)) {
+            ok = false;
+            if (errorMessage) {
+                *errorMessage += QStringLiteral(" Could not restore %1; original retained at %2.")
+                                     .arg(originalPath, backupPath);
+            }
+        }
+    }
+    return ok;
+}
+
+bool archiveEntryPathIsSafe(const QString &relativePath) {
+    if (relativePath.isEmpty()) {
+        return true;
+    }
+
+    const QStringList parts = relativePath.split(QLatin1Char('/'));
+    return !QDir::isAbsolutePath(relativePath)
+        && !relativePath.contains(QChar::Null)
+        && !parts.contains(QStringLiteral(".."))
+        && !parts.contains(QStringLiteral("."))
+        && !parts.contains(QString());
+}
+
+void collectUnsafeArchiveEntries(const KArchiveDirectory *directory,
+                                 const QString &relativePrefix,
+                                 QStringList *unsafeEntries) {
+    if (!directory || !unsafeEntries) {
+        return;
+    }
+
+    const QStringList entryNames = directory->entries();
+    for (const QString &entryName : entryNames) {
+        const KArchiveEntry *entry = directory->entry(entryName);
+        if (!entry) {
+            continue;
+        }
+
+        const QString relativePath = relativePrefix.isEmpty()
+            ? entryName
+            : QStringLiteral("%1/%2").arg(relativePrefix, entryName);
+
+        if (!archiveEntryPathIsSafe(relativePath) || !entry->symLinkTarget().isEmpty()
+            || (!entry->isDirectory() && !entry->isFile())) {
+            unsafeEntries->append(relativePath);
+            continue;
+        }
+
+        if (entry->isDirectory()) {
+            collectUnsafeArchiveEntries(
+                static_cast<const KArchiveDirectory *>(entry),
+                relativePath,
+                unsafeEntries);
+        }
+    }
+}
+
+bool validateArchiveEntryPaths(const KArchiveDirectory *rootDirectory, QString *errorMessage) {
+    QStringList unsafeEntries;
+    collectUnsafeArchiveEntries(rootDirectory, QString(), &unsafeEntries);
+    if (unsafeEntries.isEmpty()) {
+        return true;
+    }
+
+    if (errorMessage) {
+        const QString first = unsafeEntries.first();
+        *errorMessage = QStringLiteral("Archive contains an unsafe path, symbolic link, or unsupported entry and was not extracted: %1").arg(first);
+    }
+    return false;
+}
+
+// Hold directory descriptors throughout the transaction. All destination traversal
+// uses O_NOFOLLOW, including ancestors; /proc paths below refer to pinned fds.
+struct ArchiveDirectoryFd {
+    int fd;
+    explicit ArchiveDirectoryFd(int value) : fd(value) {}
+    ~ArchiveDirectoryFd() { if (fd >= 0) ::close(fd); }
+    ArchiveDirectoryFd(const ArchiveDirectoryFd &) = delete;
+    ArchiveDirectoryFd &operator=(const ArchiveDirectoryFd &) = delete;
+    QString path() const { return QStringLiteral("/proc/self/fd/%1").arg(fd); }
+};
+
+int openArchiveDestination(const QString &path, bool create) {
+    const QString absolute = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    int fd = ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    for (const QString &part : absolute.split(QLatin1Char('/'), Qt::SkipEmptyParts)) {
+        if (fd < 0) return -1;
+        const QByteArray name = QFile::encodeName(part);
+        if (create && ::mkdirat(fd, name.constData(), 0755) != 0 && errno != EEXIST) {
+            ::close(fd);
+            return -1;
+        }
+        const int next = ::openat(fd, name.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        ::close(fd);
+        fd = next;
+    }
+    return fd;
 }
 
 ArchiveJobResult createArchiveImpl(const QStringList &sourcePaths, const QString &archivePath) {
@@ -298,13 +423,34 @@ ArchiveJobResult createArchiveImpl(const QStringList &sourcePaths, const QString
         return {false, QStringLiteral("The archive destination folder does not exist.")};
     }
 
-    std::unique_ptr<KArchive> archive = createArchiveHandler(archivePath, format);
-    if (!archive) {
-        return {false, QStringLiteral("Could not initialize the selected archive format.")};
+    if (pathExistsOrIsSymlink(archivePath)) {
+        return {false, QStringLiteral("The archive output already exists; choose a new name.")};
     }
-
-    if (!archive->open(QIODevice::WriteOnly)) {
-        return {false, formatOpenError(archivePath, archive->errorString())};
+    const QString outputParent = outputDir.canonicalPath();
+    for (const QString &sourcePath : sourcePaths) {
+        const QFileInfo source(sourcePath);
+        if (!source.exists() || !source.isReadable()) {
+            return {false, QStringLiteral("Archive input does not exist or is unreadable: %1").arg(sourcePath)};
+        }
+        const QString canonical = source.canonicalFilePath();
+        if (source.isDir() && (outputParent == canonical
+            || outputParent.startsWith(canonical.endsWith(QLatin1Char('/')) ? canonical : canonical + QLatin1Char('/')))) {
+            return {false, QStringLiteral("The archive output cannot be inside a source directory.")};
+        }
+    }
+    ArchiveDirectoryFd outputFd(openArchiveDestination(archiveInfo.absolutePath(), false));
+    if (outputFd.fd < 0) {
+        return {false, QStringLiteral("Archive output folder is inaccessible or contains a symbolic link.")};
+    }
+    QTemporaryFile temporary(outputFd.path() + QStringLiteral("/.kmiller-create-XXXXXX"));
+    if (!temporary.open()) {
+        return {false, QStringLiteral("Could not create a private archive output file.")};
+    }
+    const QString temporaryPath = temporary.fileName();
+    temporary.close();
+    std::unique_ptr<KArchive> archive = createArchiveHandler(temporaryPath, format);
+    if (!archive || !archive->open(QIODevice::WriteOnly)) {
+        return {false, QStringLiteral("Could not open the temporary archive output.")};
     }
 
     for (const QString &sourcePath : sourcePaths) {
@@ -338,106 +484,153 @@ ArchiveJobResult createArchiveImpl(const QStringList &sourcePaths, const QString
         return {false, formatOpenError(archivePath, archive->errorString())};
     }
 
+    // Publish only a complete, closed archive; a racing output is never replaced.
+    if (!renameNoReplace(temporaryPath, outputFd.path() + QLatin1Char('/') + archiveInfo.fileName())) {
+        return {false, QStringLiteral("Could not publish archive without replacing an existing output.")};
+    }
     return {true, QString()};
 }
 
-ArchiveJobResult extractRarFallback(const QString &archivePath, const QString &destinationPath) {
-    QString program = QStandardPaths::findExecutable(QStringLiteral("7z"));
-    QStringList arguments;
+struct ArchiveExtractionTransaction {
+    std::vector<std::unique_ptr<ArchiveDirectoryFd>> directories;
+    QList<QPair<QString, QString>> backups;
+    QList<QPair<QString, bool>> created;
+    QString backupRoot;
+    QString error;
 
-    if (!program.isEmpty()) {
-        arguments << QStringLiteral("x")
-                  << QStringLiteral("-aos")
-                  << archivePath
-                  << (QStringLiteral("-o") + destinationPath);
-    } else {
-        program = QStandardPaths::findExecutable(QStringLiteral("unrar"));
-        if (program.isEmpty()) {
-            return {false, QStringLiteral("RAR extraction requires either 7z or unrar to be installed.")};
+    int hold(int fd) {
+        if (fd >= 0) directories.push_back(std::make_unique<ArchiveDirectoryFd>(fd));
+        return fd;
+    }
+};
+
+bool extractDirectorySafely(const KArchiveDirectory *directory, int destinationFd,
+                            ArchiveService::ExtractConflictPolicy policy,
+                            ArchiveExtractionTransaction &transaction) {
+    QStringList names = directory->entries();
+    std::sort(names.begin(), names.end());
+    for (const QString &name : names) {
+        // Entry names must be single components, not merely lexically contained paths.
+        if (name.contains(QLatin1Char('/')) || !archiveEntryPathIsSafe(name)) {
+            transaction.error = QStringLiteral("Unsafe archive entry: %1").arg(name);
+            return false;
         }
-        arguments << QStringLiteral("x")
-                  << QStringLiteral("-o-")
-                  << archivePath
-                  << destinationPath;
-    }
-
-    QProcess process;
-    process.start(program, arguments);
-    if (!process.waitForStarted()) {
-        return {false, QStringLiteral("Failed to launch \"%1\" for archive extraction.").arg(QFileInfo(program).fileName())};
-    }
-
-    process.closeWriteChannel();
-    if (!process.waitForFinished(-1)) {
-        process.kill();
-        process.waitForFinished();
-        return {false, QStringLiteral("Archive extraction did not finish cleanly.")};
-    }
-
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-        QString error = QString::fromLocal8Bit(process.readAllStandardError()).trimmed();
-        if (error.isEmpty()) {
-            error = QString::fromLocal8Bit(process.readAllStandardOutput()).trimmed();
+        const KArchiveEntry *entry = directory->entry(name);
+        if (!entry) return false;
+        const QByteArray encoded = QFile::encodeName(name);
+        const QString target = QStringLiteral("/proc/self/fd/%1/%2").arg(destinationFd).arg(name);
+        struct stat info;
+        const bool exists = ::fstatat(destinationFd, encoded.constData(), &info, AT_SYMLINK_NOFOLLOW) == 0;
+        if (!exists && errno != ENOENT) return false;
+        if (exists && S_ISLNK(info.st_mode)) {
+            transaction.error = QStringLiteral("Refusing extraction through or onto a destination symbolic link: %1").arg(name);
+            return false;
         }
-        if (error.isEmpty()) {
-            error = QStringLiteral("The extractor returned exit code %1.").arg(process.exitCode());
+        const bool mergeDirectory = exists && entry->isDirectory() && S_ISDIR(info.st_mode);
+        if (exists && !mergeDirectory) {
+            if (policy == ArchiveService::ExtractConflictPolicy::KeepExisting) continue;
+            const QString backup = transaction.backupRoot + QLatin1Char('/') + QString::number(transaction.backups.size());
+            // Persist a human-usable name map before moving an original. Numbered
+            // slots are private and collision-free, but must remain recoverable.
+            QFile manifest(transaction.backupRoot + QStringLiteral("/recovery.jsonl"));
+            const QByteArray record = QJsonDocument(QJsonObject{
+                {QStringLiteral("original"), QFileInfo(target).canonicalFilePath()},
+                {QStringLiteral("backup"), QFileInfo(backup).fileName()}
+            }).toJson(QJsonDocument::Compact) + '\n';
+            if (!manifest.open(QIODevice::WriteOnly | QIODevice::Append)
+                || manifest.write(record) != record.size() || !manifest.flush()) return false;
+            if (!movePathForArchiveBackup(target, backup, &transaction.error)) return false;
+            transaction.backups.append({target, backup});
         }
-        return {false, error};
+        if (entry->isDirectory()) {
+            if (!mergeDirectory) {
+                if (::mkdirat(destinationFd, encoded.constData(), 0755) != 0) return false;
+                transaction.created.append({target, true});
+            }
+            const int child = transaction.hold(::openat(destinationFd, encoded.constData(),
+                O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+            if (child < 0 || !extractDirectorySafely(static_cast<const KArchiveDirectory *>(entry), child, policy, transaction)) return false;
+        } else {
+            // Decode into a private file, never open a destination inode for writing.
+            // This also protects existing hard links and racing KeepExisting targets.
+            QTemporaryFile file(transaction.backupRoot + QStringLiteral("/new-XXXXXX"));
+            if (!file.open()) return false;
+            const auto *archiveFile = static_cast<const KArchiveFile *>(entry);
+            std::unique_ptr<QIODevice> input(archiveFile->createDevice());
+            if (!input) return false;
+            qint64 total = 0;
+            char buffer[65536];
+            while (true) {
+                const qint64 count = input->read(buffer, sizeof(buffer));
+                if (count < 0) return false;
+                if (count == 0) break;
+                if (file.write(buffer, count) != count) return false;
+                total += count;
+            }
+            if (total != archiveFile->size() || !file.flush()) return false;
+            // Retain ordinary file mode bits, never setuid/setgid/sticky privileges.
+            if (::fchmod(file.handle(), entry->permissions() & 0777) != 0) return false;
+            file.close();
+            if (!renameNoReplace(file.fileName(), target)) {
+                if (errno == EEXIST && policy == ArchiveService::ExtractConflictPolicy::KeepExisting) continue;
+                return false;
+            }
+            transaction.created.append({target, false});
+        }
     }
+    return true;
+}
 
-    return {true, QString()};
+// Shared failure path: leave private originals intact whenever recovery is incomplete.
+bool rollbackArchiveExtraction(ArchiveExtractionTransaction &transaction, QTemporaryDir &workspace,
+                               QString *error) {
+    bool cleaned = true;
+    for (auto it = transaction.created.crbegin(); it != transaction.created.crend(); ++it) {
+        const QByteArray path = QFile::encodeName(it->first);
+        if (::unlinkat(AT_FDCWD, path.constData(), it->second ? AT_REMOVEDIR : 0) != 0 && errno != ENOENT) cleaned = false;
+    }
+    QString restoreError;
+    const bool restored = restoreArchiveBackups(transaction.backups, &restoreError);
+    if (!restored || !cleaned) {
+        workspace.setAutoRemove(false);
+        *error += QStringLiteral(" Recovery incomplete. Original backups retained in %1.%2")
+                      .arg(QFileInfo(workspace.path()).canonicalFilePath(), restoreError);
+        return false;
+    }
+    return true;
 }
 
 ArchiveJobResult extractArchiveImpl(const QString &archivePath,
                                     const QString &destinationPath,
                                     ArchiveService::ExtractConflictPolicy conflictPolicy) {
-    const ArchiveFormat format = archiveFormatForPath(archivePath);
-    if (format == ArchiveFormat::Unknown) {
-        return {false, QStringLiteral("That archive format is not supported yet.")};
+    if (archiveFormatForPath(archivePath) == ArchiveFormat::Rar) {
+        return {false, QStringLiteral("RAR extraction is disabled: external extractors do not provide validated path containment.")};
     }
-
-    QDir destinationDir(destinationPath);
-    if (!destinationDir.exists() && !destinationDir.mkpath(QStringLiteral("."))) {
-        return {false, QStringLiteral("Could not create the extraction folder.")};
-    }
-
-    if (format == ArchiveFormat::Rar) {
-        return extractRarFallback(archivePath, destinationPath);
-    }
-
-    QString openError;
+    QString error;
     std::unique_ptr<KArchive> archive;
     const KArchiveDirectory *rootDirectory = nullptr;
-    if (!openArchiveForReading(archivePath, &archive, &rootDirectory, &openError)) {
-        return {false, openError};
-    }
+    if (!openArchiveForReading(archivePath, &archive, &rootDirectory, &error)
+        || !validateArchiveEntryPaths(rootDirectory, &error)) return {false, error};
 
-    if (conflictPolicy == ArchiveService::ExtractConflictPolicy::ReplaceExisting) {
-        const QList<ArchiveConflict> conflicts = listExtractionConflictsImpl(archivePath, destinationPath, nullptr);
-        for (const ArchiveConflict &conflict : conflicts) {
-            QString removalError;
-            if (!removeExistingPath(conflict.absolutePath, &removalError)) {
-                archive->close();
-                return {false, removalError};
-            }
-        }
+    ArchiveExtractionTransaction transaction;
+    const int rootFd = transaction.hold(openArchiveDestination(destinationPath, true));
+    if (rootFd < 0) {
+        return {false, QStringLiteral("Extraction folder is inaccessible or contains a symbolic link.")};
     }
-
-    if (!rootDirectory->copyTo(destinationPath, true)) {
-        const QString error = archive->errorString().trimmed();
-        archive->close();
-        return {
-            false,
-            error.isEmpty()
-                ? QStringLiteral("Failed to extract the archive contents.")
-                : error
-        };
+    QTemporaryDir workspace(QStringLiteral("/proc/self/fd/%1/.kmiller-archive-XXXXXX").arg(rootFd));
+    if (!workspace.isValid()) return {false, QStringLiteral("Could not create private archive backup folder.")};
+    if (rootDirectory->entry(QFileInfo(workspace.path()).fileName())) {
+        return {false, QStringLiteral("Archive entry conflicts with the private operation folder.")};
     }
-
-    if (!archive->close()) {
-        return {false, formatOpenError(archivePath, archive->errorString())};
+    transaction.backupRoot = workspace.path();
+    const bool extracted = extractDirectorySafely(rootDirectory, rootFd, conflictPolicy, transaction);
+    const bool closed = archive->close();
+    if (!extracted || !closed) {
+        error = transaction.error.isEmpty() ? QStringLiteral("Failed to extract archive contents.") : transaction.error;
+        rollbackArchiveExtraction(transaction, workspace, &error);
+        return {false, error};
     }
-
+    // Only a fully successful extraction may discard originals.
     return {true, QString()};
 }
 
@@ -459,7 +652,7 @@ bool ArchiveService::canCreateArchiveAtPath(const QString &archivePath) {
 bool ArchiveService::canExtractArchive(const QString &archivePath) {
     const ArchiveFormat format = archiveFormatForPath(archivePath);
     if (format == ArchiveFormat::Rar) {
-        return hasRarFallback();
+        return false; // External RAR extraction cannot enforce our containment checks.
     }
     return format != ArchiveFormat::Unknown;
 }

@@ -50,6 +50,8 @@ add_executable(kmiller
     src/DialogUtils.h
     src/OpenWithService.cpp
     src/OpenWithService.h
+    src/LocalFilePolicy.cpp
+    src/LocalFilePolicy.h
     src/PaneFileOperationCoordinator.cpp
     src/PaneFileOperationCoordinator.h
     src/PaneContextMenuPolicy.cpp
@@ -153,6 +155,10 @@ target_compile_definitions(kmiller PRIVATE KMILLER_VERSION_STR="${KMILLER_RELEAS
 option(KMILLER_ENABLE_TESTS "Enable lightweight smoke tests" ON)
 if(KMILLER_ENABLE_TESTS)
   enable_testing()
+  add_executable(kmiller_archive_safety tests/archive_safety/regression.cpp src/ArchiveService.h)
+  target_link_libraries(kmiller_archive_safety PRIVATE Qt6::Core Qt6::Concurrent KF6::Archive)
+  add_test(NAME kmiller_archive_safety COMMAND kmiller_archive_safety)
+  set_tests_properties(kmiller_archive_safety PROPERTIES TIMEOUT 60)
   foreach(_release 5.25.5 5.25.5-rc2 v5.25.5-rc2 5.25.5-8-ge4f2520-dirty)
     string(REGEX REPLACE "^v" "" _expected "${_release}")
     add_test(NAME "kmiller_version_${_release}" COMMAND ${CMAKE_COMMAND}

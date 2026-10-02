@@ -71,6 +71,7 @@ run_qa ops "fixture operations" --qa-fixture "$QA_DIR"
 run_qa symlink-display-policy "symlink display policy checks" --qa-symlink-display-policy
 run_qa search-ui "search UI checks" --qa-search-ui "$QA_DIR"
 run_qa file-operation-policy "file-operation policy checks" --qa-file-operation-policy "$QA_DIR"
+run_qa local-file-policy "local-file/unsupported-location policy checks" --qa-local-file-policy "$QA_DIR"
 run_qa archive-policy "archive policy checks" --qa-archive-policy "$QA_DIR"
 run_qa settings "settings applier checks" --qa-settings-applier "$QA_DIR"
 run_qa search "search policy checks" --qa-search-policy

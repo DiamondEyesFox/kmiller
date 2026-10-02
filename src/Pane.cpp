@@ -7,6 +7,7 @@
 #include "PropertiesDialog.h"
 #include "FileOpsService.h"
 #include "ArchiveService.h"
+#include "LocalFilePolicy.h"
 #include "OpenWithService.h"
 #include "PaneFileOperationCoordinator.h"
 #include "PaneContextMenuPolicy.h"
@@ -647,7 +648,12 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
 }
 
 void Pane::setRoot(const QUrl &url) {
-    // Check readability for local directories before navigating
+    if (!LocalFilePolicy::canBrowseLocation(url)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(url, tr("Browsing")));
+        return;
+    }
+
+    // Check local directories before recording history or replacing the view.
     if (url.isLocalFile()) {
         QFileInfo fi(url.toLocalFile());
         if (fi.exists() && !fi.isReadable()) {
@@ -851,6 +857,14 @@ int Pane::currentViewMode() const {
 bool Pane::isSearchResultsActiveForTesting() const {
     return stack && stack->currentWidget() == searchResultsView;
 }
+
+bool Pane::canBrowseLocationForTesting(const QUrl &url) const {
+    return LocalFilePolicy::canBrowseLocation(url);
+}
+
+QString Pane::unsupportedLocationMessageForTesting(const QUrl &url, const QString &operation) const {
+    return LocalFilePolicy::unsupportedLocationMessage(url, operation);
+}
 void Pane::onZoomChanged(int val) { applyIconSize(val); }
 void Pane::onNavigatorUrlChanged(const QUrl &url) {
     setRoot(url);
@@ -872,6 +886,10 @@ QUrl Pane::urlForIndex(const QModelIndex &proxyIndex) const {
 void Pane::onActivated(const QModelIndex &idx) {
     QUrl url = urlForIndex(idx);
     if (!url.isValid()) return;
+    if (!LocalFilePolicy::isLocalFile(url) && !LocalFilePolicy::canBrowseLocation(url)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(url, tr("Open")));
+        return;
+    }
     KFileItem item = dirModel->itemForIndex(proxy->mapToSource(idx));
     if (item.isDir()) {
         if (shouldNavigateIntoDirectory(url)) {
@@ -880,6 +898,10 @@ void Pane::onActivated(const QModelIndex &idx) {
             emit statusChanged(0, 0, 0, "Link folder not opened. Enable Follow symbolic links in Settings to navigate into it.");
         }
     } else {
+        if (!LocalFilePolicy::isLocalFile(url)) {
+            emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(url, tr("Open")));
+            return;
+        }
         FileOpsService::openUrl(url, this);
     }
     // Update preview to match activation as well (helps when toggled on)
@@ -899,7 +921,11 @@ void Pane::onCurrentChanged(const QModelIndex &current, const QModelIndex &) {
 void Pane::quickLookSelected() {
     if (stack->currentWidget() == miller) {
         const QList<QUrl> urls = miller->getSelectedUrls();
-        if (urls.isEmpty() || !urls.first().isLocalFile()) return;
+        if (urls.isEmpty()) return;
+        if (!LocalFilePolicy::isLocalFile(urls.first())) {
+            emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), tr("Quick Look")));
+            return;
+        }
         if (!ql) ql = new QuickLookDialog(this);
         ql->showFile(urls.first().toLocalFile());
         return;
@@ -909,7 +935,11 @@ void Pane::quickLookSelected() {
     if (!v) return;
     
     QUrl url = urlForIndex(v->currentIndex());
-    if (!url.isValid() || !url.isLocalFile()) return;
+    if (!url.isValid()) return;
+    if (!LocalFilePolicy::isLocalFile(url)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(url, tr("Quick Look")));
+        return;
+    }
     
     if (!ql) ql = new QuickLookDialog(this);
     ql->showFile(url.toLocalFile());
@@ -967,7 +997,11 @@ void Pane::clearPreview() {
 
 void Pane::updatePreviewForUrl(const QUrl &u) {
     clearPreview();
-    if (!u.isValid() || !u.isLocalFile()) return;
+    if (!u.isValid()) return;
+    if (!LocalFilePolicy::isLocalFile(u)) {
+        previewText->setPlainText(LocalFilePolicy::unsupportedLocationMessage(u, tr("Preview")));
+        return;
+    }
 
     const QString path = u.toLocalFile();
     QFileInfo fi(path);
@@ -1161,6 +1195,7 @@ void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
     // --- Properties ---
     QAction *actProperties = menu.addAction(menuText.properties);
     actProperties->setShortcut(QKeySequence("Alt+Return"));
+    actProperties->setEnabled(LocalFilePolicy::allLocalFiles(selectedUrls));
 
     // Execute menu
     QAction *chosen = menu.exec(globalPos);
@@ -1169,6 +1204,10 @@ void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
     // Handle actions
     if (chosen == actOpen) {
         for (const QUrl &url : selectedUrls) {
+            if (!LocalFilePolicy::isLocalFile(url)) {
+                emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(url, tr("Open")));
+                return;
+            }
             FileOpsService::openUrl(url, this);
         }
         return;
@@ -1438,6 +1477,10 @@ QList<QUrl> Pane::getSelectedUrls() const {
 void Pane::copySelected() {
     QList<QUrl> urls = getSelectedUrls();
     if (urls.isEmpty()) return;
+    if (!LocalFilePolicy::allLocalFiles(urls)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), tr("Copy")));
+        return;
+    }
 
     FileOpsService::setClipboardUrls(urls, false);
 }
@@ -1445,6 +1488,10 @@ void Pane::copySelected() {
 void Pane::cutSelected() {
     QList<QUrl> urls = getSelectedUrls();
     if (urls.isEmpty()) return;
+    if (!LocalFilePolicy::allLocalFiles(urls)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), tr("Move")));
+        return;
+    }
 
     FileOpsService::setClipboardUrls(urls, true);
 }
@@ -1461,6 +1508,14 @@ void Pane::pasteFilesToDestination(const QUrl &destination) {
 
     QList<QUrl> urls = mimeData->urls();
     if (urls.isEmpty()) return;
+    if (!LocalFilePolicy::isLocalFile(destination)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(destination, tr("Paste")));
+        return;
+    }
+    if (!LocalFilePolicy::allLocalFiles(urls)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), tr("Paste")));
+        return;
+    }
 
     const bool isCut = FileOpsService::isClipboardCutOperation(mimeData);
 
@@ -1499,7 +1554,8 @@ bool Pane::isClipboardCutOperation() const {
 }
 
 void Pane::openTerminalAt(const QUrl &targetFolder) {
-    if (!targetFolder.isValid() || !targetFolder.isLocalFile()) {
+    if (!LocalFilePolicy::isLocalFile(targetFolder)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(targetFolder, tr("Open Terminal")));
         return;
     }
 
@@ -1545,6 +1601,10 @@ void Pane::openTerminalAt(const QUrl &targetFolder) {
 void Pane::deleteSelected() {
     const auto urls = selectedUrls();
     if (urls.isEmpty()) return;
+    if (!LocalFilePolicy::allLocalFiles(urls)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), tr("Move to Trash")));
+        return;
+    }
 
     QSettings settings;
     const bool moveToTrashByDefault = settings.value("advanced/moveToTrash", true).toBool();
@@ -1567,6 +1627,10 @@ void Pane::deleteSelected() {
 void Pane::deleteSelectedPermanently() {
     const auto urls = selectedUrls();
     if (urls.isEmpty()) return;
+    if (!LocalFilePolicy::allLocalFiles(urls)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), tr("Delete")));
+        return;
+    }
 
     QSettings settings;
     const bool confirmDelete = settings.value("advanced/confirmDelete", true).toBool();
@@ -1583,6 +1647,10 @@ void Pane::deleteSelectedPermanently() {
 void Pane::moveToTrash() {
     const auto urls = selectedUrls();
     if (urls.isEmpty()) return;
+    if (!LocalFilePolicy::allLocalFiles(urls)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), tr("Move to Trash")));
+        return;
+    }
 
     QSettings settings;
     const bool confirmDelete = settings.value("advanced/confirmDelete", true).toBool();
@@ -1641,11 +1709,12 @@ void Pane::createNewFolder() {
 
 void Pane::createNewFolderIn(const QUrl &targetFolder) {
     QUrl destinationUrl = targetFolder;
-    if (!destinationUrl.isValid() || !destinationUrl.isLocalFile()) {
+    if (!LocalFilePolicy::isLocalFile(destinationUrl)) {
         destinationUrl = currentRoot;
     }
 
-    if (!destinationUrl.isValid() || !destinationUrl.isLocalFile()) {
+    if (!LocalFilePolicy::isLocalFile(destinationUrl)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(targetFolder, tr("Create Folder")));
         return;
     }
 
@@ -1689,10 +1758,11 @@ void Pane::createNewFolderIn(const QUrl &targetFolder) {
 
 void Pane::createNewFileIn(const QUrl &targetFolder) {
     QUrl destinationUrl = targetFolder;
-    if (!destinationUrl.isValid() || !destinationUrl.isLocalFile()) {
+    if (!LocalFilePolicy::isLocalFile(destinationUrl)) {
         destinationUrl = currentRoot;
     }
-    if (!destinationUrl.isValid() || !destinationUrl.isLocalFile()) {
+    if (!LocalFilePolicy::isLocalFile(destinationUrl)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(targetFolder, tr("Create File")));
         return;
     }
 
@@ -1726,12 +1796,22 @@ void Pane::createNewFileIn(const QUrl &targetFolder) {
 
 void Pane::goBack() {
     if (!canGoBack()) return;
-    applyLocation(m_navigationState.goBack());
+    const QUrl target = m_navigationState.goBack();
+    if (!LocalFilePolicy::canBrowseLocation(target)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(target, tr("Browsing")));
+        return;
+    }
+    applyLocation(target);
 }
 
 void Pane::goForward() {
     if (!canGoForward()) return;
-    applyLocation(m_navigationState.goForward());
+    const QUrl target = m_navigationState.goForward();
+    if (!LocalFilePolicy::canBrowseLocation(target)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(target, tr("Browsing")));
+        return;
+    }
+    applyLocation(target);
 }
 
 bool Pane::canGoBack() const {
@@ -2125,7 +2205,10 @@ bool Pane::eventFilter(QObject *obj, QEvent *event) {
 }
 
 void Pane::showOpenWithDialog(const QUrl &url) {
-    if (!url.isValid() || !url.isLocalFile()) return;
+    if (!LocalFilePolicy::isLocalFile(url)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(url, tr("Open With")));
+        return;
+    }
 
     QString filePath = url.toLocalFile();
     QFileInfo fi(filePath);
@@ -2251,6 +2334,11 @@ void Pane::showOpenWithDialog(const QUrl &url) {
 void Pane::compressSelected() {
     QList<QUrl> urls = getSelectedUrls();
     if (urls.isEmpty()) return;
+    if (!LocalFilePolicy::allLocalFiles(urls) || !LocalFilePolicy::isLocalFile(currentRoot)) {
+        const QUrl problemUrl = !LocalFilePolicy::isLocalFile(currentRoot) ? currentRoot : urls.first();
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(problemUrl, tr("Compress")));
+        return;
+    }
 
     const QString outputDir = currentRoot.toLocalFile();
     if (outputDir.isEmpty()) {
@@ -2399,7 +2487,10 @@ void Pane::compressSelected() {
 }
 
 void Pane::extractArchive(const QUrl &archiveUrl) {
-    if (!archiveUrl.isValid() || !archiveUrl.isLocalFile()) return;
+    if (!LocalFilePolicy::isLocalFile(archiveUrl)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(archiveUrl, tr("Extract")));
+        return;
+    }
 
     const QString archivePath = archiveUrl.toLocalFile();
     const QFileInfo fi(archivePath);
@@ -2414,7 +2505,8 @@ void Pane::extractArchive(const QUrl &archiveUrl) {
 }
 
 void Pane::extractArchiveHere(const QUrl &archiveUrl) {
-    if (!archiveUrl.isValid() || !archiveUrl.isLocalFile()) {
+    if (!LocalFilePolicy::isLocalFile(archiveUrl)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(archiveUrl, tr("Extract")));
         return;
     }
 
@@ -2423,7 +2515,8 @@ void Pane::extractArchiveHere(const QUrl &archiveUrl) {
 }
 
 void Pane::extractArchiveToNewFolder(const QUrl &archiveUrl) {
-    if (!archiveUrl.isValid() || !archiveUrl.isLocalFile()) {
+    if (!LocalFilePolicy::isLocalFile(archiveUrl)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(archiveUrl, tr("Extract")));
         return;
     }
 
@@ -2434,7 +2527,8 @@ void Pane::extractArchiveToNewFolder(const QUrl &archiveUrl) {
 }
 
 void Pane::runArchiveExtraction(const QUrl &archiveUrl, const QString &extractDir, const QUrl &selectUrlOnSuccess) {
-    if (!archiveUrl.isValid() || !archiveUrl.isLocalFile()) {
+    if (!LocalFilePolicy::isLocalFile(archiveUrl)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(archiveUrl, tr("Extract")));
         return;
     }
 
@@ -2538,6 +2632,10 @@ void Pane::runArchiveExtraction(const QUrl &archiveUrl, const QString &extractDi
 void Pane::duplicateSelected() {
     QList<QUrl> urls = getSelectedUrls();
     if (urls.isEmpty()) return;
+    if (!LocalFilePolicy::allLocalFiles(urls)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), tr("Duplicate")));
+        return;
+    }
 
     const QList<QPair<QUrl, QUrl>> duplicateOps =
         PaneFileOperationCoordinator::duplicateOperationsForUrls(urls);

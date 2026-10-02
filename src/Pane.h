@@ -3,6 +3,7 @@
 
 #include <QWidget>
 #include <QUrl>
+#include <QString>
 #include <QPoint>
 #include <QAbstractProxyModel>
 #include <QElapsedTimer>
@@ -93,6 +94,8 @@ public:
     void setMillerColumnWidth(int width);
     void setFollowSymlinks(bool follow);
     bool canNavigateIntoDirectoryForTesting(const QUrl &url) const { return shouldNavigateIntoDirectory(url); }
+    bool canBrowseLocationForTesting(const QUrl &url) const;
+    QString unsupportedLocationMessageForTesting(const QUrl &url, const QString &operation = QString()) const;
     
     // Status updates
     void updateStatus();

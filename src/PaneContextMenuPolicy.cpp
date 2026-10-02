@@ -1,4 +1,5 @@
 #include "PaneContextMenuPolicy.h"
+#include "LocalFilePolicy.h"
 
 #include <QFileInfo>
 
@@ -17,7 +18,15 @@ PaneContextMenuPolicy::SelectionContext PaneContextMenuPolicy::selectionContext(
 
     if (!urls.isEmpty()) {
         context.firstUrl = urls.first();
-        context.firstIsLocal = context.firstUrl.isLocalFile();
+        context.firstIsLocal = LocalFilePolicy::isLocalFile(context.firstUrl);
+        if (!context.firstIsLocal) {
+            context.firstFileName = context.firstUrl.toDisplayString();
+            context.firstParentPath.clear();
+            context.firstIsDirectory = false;
+            context.firstIsArchive = false;
+            context.firstIsBrokenSymlink = false;
+            return context;
+        }
         const QFileInfo firstInfo(context.firstUrl.toLocalFile());
         context.firstFileName = firstInfo.fileName();
         context.firstParentPath = firstInfo.absolutePath();
@@ -71,7 +80,7 @@ PaneContextMenuPolicy::ArchiveActionMode PaneContextMenuPolicy::archiveActionMod
 }
 
 bool PaneContextMenuPolicy::canOpenWith(const SelectionContext &context) {
-    return !context.multiSelect;
+    return !context.multiSelect && context.firstIsLocal;
 }
 
 bool PaneContextMenuPolicy::canRevealInParent(const SelectionContext &context) {
@@ -79,19 +88,19 @@ bool PaneContextMenuPolicy::canRevealInParent(const SelectionContext &context) {
 }
 
 bool PaneContextMenuPolicy::canCreateSymlink(const SelectionContext &context) {
-    return !context.multiSelect;
+    return !context.multiSelect && context.firstIsLocal;
 }
 
 bool PaneContextMenuPolicy::canRename(const SelectionContext &context) {
-    return !context.multiSelect;
+    return !context.multiSelect && context.firstIsLocal;
 }
 
 bool PaneContextMenuPolicy::canCreateNewFolder(const SelectionContext &context) {
-    return !context.inTrash;
+    return !context.inTrash && context.firstIsLocal;
 }
 
 bool PaneContextMenuPolicy::canOpenTerminal(const SelectionContext &context) {
-    return !context.inTrash;
+    return !context.inTrash && context.firstIsLocal;
 }
 
 PaneContextMenuPolicy::EmptySpaceContext PaneContextMenuPolicy::emptySpaceContext(
