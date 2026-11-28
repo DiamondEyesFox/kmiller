@@ -4,7 +4,7 @@
   <p><strong>A Finder-style Miller-columns &amp; Quick Look file manager for Linux</strong></p>
   <p>
     <a href="https://github.com/DiamondEyesFox/kmiller/releases/tag/v5.25.5"><img src="https://img.shields.io/badge/release-v5.25.5-2d7ff9?style=flat-square" alt="Release v5.25.5" /></a>
-    <a href="https://github.com/DiamondEyesFox/kmiller/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-passing-2ea043?style=flat-square" alt="CI" /></a>
+    <a href="https://github.com/DiamondEyesFox/kmiller/actions/workflows/ci.yml"><img src="https://github.com/DiamondEyesFox/kmiller/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <img src="https://img.shields.io/badge/Qt-6-41CD52?style=flat-square&logo=qt&logoColor=white" alt="Qt 6" />
     <img src="https://img.shields.io/badge/KDE_Frameworks-6-1D99F3?style=flat-square&logo=kde&logoColor=white" alt="KDE Frameworks 6" />
   </p>
