@@ -1,16 +1,26 @@
-# KMiller
+<div align="center">
+  <img src="data/kmiller.svg" alt="KMiller icon" width="88" />
+  <h1>KMiller</h1>
+  <p><strong>Finder-style Miller columns &amp; Quick Look file manager for Linux</strong></p>
+  <p>
+    <a href="https://github.com/DiamondEyesFox/kmiller/releases/tag/v5.25.5"><img src="https://img.shields.io/badge/release-v5.25.5-2d7ff9?style=flat-square" alt="Release v5.25.5" /></a>
+    <a href="https://github.com/DiamondEyesFox/kmiller/actions/workflows/ci.yml"><img src="https://github.com/DiamondEyesFox/kmiller/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <img src="https://img.shields.io/badge/Qt-6-41CD52?style=flat-square&logo=qt&logoColor=white" alt="Qt 6" />
+    <img src="https://img.shields.io/badge/KDE_Frameworks-6-1D99F3?style=flat-square&logo=kde&logoColor=white" alt="KDE Frameworks 6" />
+  </p>
+</div>
 
-KMiller is a Qt/KDE Frameworks file manager for Linux focused on Miller-column navigation, Quick Look style previews, and everyday local-file workflows.
+<p align="center">
+  <img src="docs/screenshots/quicklook.png" alt="KMiller Quick Look over Miller Columns" width="100%" />
+</p>
 
-Current release: **5.25.5**. KMiller brings Finder-like Miller columns and Quick Look to Linux. Those are its defining workflows; alternative views are secondary. Mature file-operation safety and predictable navigation are release requirements, not a claim to clone every Dolphin feature.
+<p align="center">
+  <img src="docs/screenshots/miller-columns.png" alt="KMiller Miller Columns and Side Preview Pane" width="100%" />
+</p>
 
-## Screenshots
+KMiller is a Qt 6 / KDE Frameworks 6 file manager for Linux focused on Finder-like **Miller-column navigation**, **Quick Look previews**, and trustworthy everyday file workflows.
 
-### Miller Columns & Side Preview Pane
-![KMiller Miller Columns and Preview Pane](docs/screenshots/miller-columns.png)
-
-### Quick Look Preview
-![KMiller Quick Look Preview](docs/screenshots/quicklook.png)
+Current release: **5.25.5**. Miller columns and Quick Look are KMiller's defining workflows; alternative views (Icons, Details, Compact) are included alongside them. Mature file-operation safety and predictable navigation are core goals, rather than cloning every Dolphin feature.
 
 ## What works today
 
