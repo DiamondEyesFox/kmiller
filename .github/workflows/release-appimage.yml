@@ -24,6 +24,9 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ubuntu:24.04
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Determine release tag and version
         id: meta
