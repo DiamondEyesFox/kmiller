@@ -176,6 +176,8 @@ jobs:
             --plugin qt
 
           APPIMAGE_NAME="KMiller-${{ steps.meta.outputs.version }}-x86_64.AppImage"
+          # Ensure .DirIcon points cleanly to the PNG icon for appimagetool
+          cp -f AppDir/usr/share/icons/hicolor/128x128/apps/kmiller.png AppDir/.DirIcon
           ARCH=x86_64 ./tools-appimage/appimagetool-x86_64.AppImage AppDir "$APPIMAGE_NAME"
           chmod +x "$APPIMAGE_NAME"
           sha256sum "$APPIMAGE_NAME" > "${APPIMAGE_NAME}.sha256"
@@ -210,4 +212,5 @@ jobs:
           gh release upload "${{ steps.meta.outputs.tag }}" \
             "$APPIMAGE_NAME" \
             "${APPIMAGE_NAME}.sha256" \
+            --repo "${{ github.repository }}" \
             --clobber

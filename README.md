@@ -49,7 +49,20 @@ KMiller brings macOS Finder's **Miller columns** and **Quick Look** workflow to 
 | `Ctrl+Shift+N` | New folder |
 | `Ctrl+Z` | Undo last file operation |
 
-## Building from Source
+## Download
+
+Grab the single-file **AppImage** from the [Releases page](https://github.com/DiamondEyesFox/kmiller/releases/latest) — no compiling or dependency installation needed (works on Ubuntu 24.04+, Linux Mint 22+, Fedora, Arch, SteamOS, and most modern x86_64 Linux desktops):
+
+```bash
+chmod +x KMiller-5.25.5-x86_64.AppImage
+./KMiller-5.25.5-x86_64.AppImage
+```
+
+*(You can also double-click it after marking it executable in your file manager, or integrate it with [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) / AppImageLauncher.)*
+
+## Building from Source (Optional)
+
+If you prefer a native system build:
 
 ### Dependencies (Arch Linux)
 
