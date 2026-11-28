@@ -261,6 +261,23 @@ int main(int argc, char *argv[]) {
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         check(prunedCol.isNull() && prunedHandle.isNull(),
               "pruning downstream column releases both column and resize handle");
+
+        // Hybrid fill-by-default: shallow path expands to fill wide viewport,
+        // dragging pins only the resized column, and setColumnWidth resets to flexible.
+        miller.setRootUrl(QUrl::fromLocalFile(QStringLiteral("/")));
+        QCoreApplication::processEvents();
+        QListView *rootCol = miller.columnAt(0);
+        check(rootCol && miller.columnCount() == 1 && rootCol->width() > 500,
+              "shallow column expands to fill wide viewport by default");
+        miller.resizeColumn(rootCol, 280);
+        QCoreApplication::processEvents();
+        check(rootCol && rootCol->width() == 280 && rootCol->property("millerPinnedWidth").toBool(),
+              "dragging divider pins column to chosen width");
+        miller.setColumnWidth(210);
+        QCoreApplication::processEvents();
+        check(rootCol && rootCol->minimumWidth() == 210 && !rootCol->property("millerPinnedWidth").toBool()
+              && rootCol->width() > 500,
+              "changing preferred width restores flexible fill with new minimum");
     }
 
     return failures == 0 ? 0 : 1;

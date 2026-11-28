@@ -362,7 +362,9 @@ MillerView::MillerView(QWidget *parent) : QWidget(parent) {
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     layout->setSizeConstraint(QLayout::SetMinimumSize);
-    layout->addStretch(1);
+    // Stretch 0 keeps flexible columns filling 100% of the viewport by default,
+    // while keeping columns flush-left if every column is manually pinned.
+    layout->addSpacerItem(new QSpacerItem(0, 0, QSizePolicy::Expanding, QSizePolicy::Minimum));
     m_scrollArea->setWidget(m_strip);
     // setWidget enables background filling on the content widget. Leave
     // unused column space transparent so the pane's native theme shows
@@ -448,6 +450,11 @@ void MillerView::resizeColumn(QListView *column, int width) {
     if (!column || !columns.contains(column)) return;
     const int clamped = std::clamp(width, kMinColumnWidth, kMaxColumnWidth);
     column->setFixedWidth(clamped);
+    column->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+    column->setProperty("millerPinnedWidth", true);
+    if (layout) {
+        layout->setStretchFactor(column, 0);
+    }
     revealActiveColumn();
 }
 
@@ -478,8 +485,7 @@ void MillerView::autoFitColumn(QListView *column) {
     const int fitted = std::clamp(maxTextWidth + iconWidth + scrollbarWidth + padding,
                                   kAutoFitMinWidth,
                                   kAutoFitMaxWidth);
-    column->setFixedWidth(fitted);
-    revealActiveColumn();
+    resizeColumn(column, fitted);
 }
 
 void MillerView::syncColumnSelectionReady(QListView *view) {
@@ -637,7 +643,10 @@ void MillerView::addColumn(const QUrl &url) {
     view->setSelectionMode(QAbstractItemView::ExtendedSelection); // allow multi
     view->setSelectionBehavior(QAbstractItemView::SelectRows);
     view->setEditTriggers(QAbstractItemView::NoEditTriggers);     // no rename on dblclick
-    view->setFixedWidth(std::clamp(m_columnWidth, kMinColumnWidth, kMaxColumnWidth));
+    view->setMinimumWidth(std::clamp(m_columnWidth, kMinColumnWidth, kMaxColumnWidth));
+    view->setMaximumWidth(QWIDGETSIZE_MAX);
+    view->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    view->setProperty("millerPinnedWidth", false);
     view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     view->setTextElideMode(Qt::ElideMiddle);
 
@@ -797,9 +806,9 @@ void MillerView::addColumn(const QUrl &url) {
     view->viewport()->installEventFilter(this);
 
     auto *handle = new MillerColumnResizeHandle(this, view, m_strip);
-    const int insertPos = std::max(0, layout->count() - 1); // keep trailing stretch last
-    layout->insertWidget(insertPos, view);
-    layout->insertWidget(insertPos + 1, handle);
+    const int insertPos = std::max(0, layout->count() - 1); // keep trailing spacer last
+    layout->insertWidget(insertPos, view, 1);
+    layout->insertWidget(insertPos + 1, handle, 0);
     columns.push_back(view);
     m_resizeHandles.push_back(handle);
     m_activeColumn = view;
@@ -1086,7 +1095,13 @@ void MillerView::setShowHiddenFiles(bool show) {
 void MillerView::setColumnWidth(int width) {
     m_columnWidth = std::clamp(width, kMinColumnWidth, kMaxColumnWidth);
     for (QListView *view : columns) {
-        view->setFixedWidth(m_columnWidth);
+        view->setMinimumWidth(m_columnWidth);
+        view->setMaximumWidth(QWIDGETSIZE_MAX);
+        view->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        view->setProperty("millerPinnedWidth", false);
+        if (layout) {
+            layout->setStretchFactor(view, 1);
+        }
     }
 }
 

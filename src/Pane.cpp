@@ -315,6 +315,10 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
     hsplit->setSizes({700, 300});
 
     dirModel = new KDirModel(this);
+    m_showHiddenFiles = QSettings().value(QStringLiteral("general/showHiddenFiles"), false).toBool();
+    if (auto *lister = dirModel->dirLister()) {
+        lister->setShowHiddenFiles(m_showHiddenFiles);
+    }
     proxy = new KDirSortFilterProxyModel(this);
     proxy->setSourceModel(dirModel);
     proxy->setSortFoldersFirst(true);
@@ -430,6 +434,7 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
     stack->addWidget(compactView);
 
     miller = new MillerView(this);
+    miller->setShowHiddenFiles(m_showHiddenFiles);
     stack->addWidget(miller);
 
     searchResultsView = new QTreeView(this);

@@ -210,6 +210,10 @@ MainWindow::MainWindow(const QUrl &initialUrl, bool allowRestoreTabs, QWidget *p
         saveSettings();
     });
     
+    // Load saved settings before constructing initial tabs so every tab starts
+    // with final hidden-file/theme/view state instead of interrupting initial KIO listings.
+    loadSettings();
+
     const QUrl fallbackUrl = initialUrl.isValid() ? initialUrl : QUrl::fromLocalFile(QStringLiteral("/"));
     bool restoredAnyTab = false;
     if (allowRestoreTabs) {
@@ -232,9 +236,6 @@ MainWindow::MainWindow(const QUrl &initialUrl, bool allowRestoreTabs, QWidget *p
     if (!restoredAnyTab) {
         addInitialTab(fallbackUrl);
     }
-
-    // Load saved settings
-    loadSettings();
 
     // Restore window geometry, state, and splitter sizes from last session.
     {
