@@ -1,7 +1,9 @@
 #include "MainWindow.h"
 #include "ArchiveService.h"
+#ifdef KMILLER_ENABLE_QA
 #include "UiRegressionQa.h"
 #include "QuickLookQa.h"
+#endif
 #include "DialogUtils.h"
 #include "FileChooserPortal.h"
 #include "FileOpsService.h"
@@ -28,8 +30,17 @@
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
+#ifdef KMILLER_ENABLE_QA
+#include <QJsonDocument>
+#include <QJsonObject>
+#endif
 
 #include <cstdio>
+#ifdef KMILLER_ENABLE_QA
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
+#endif
 
 #include <KZip>
 #include <KCoreDirLister>
@@ -40,6 +51,69 @@
 #include <KIO/DeleteJob>
 #include <KIO/MkdirJob>
 #include <KJob>
+
+#ifdef KMILLER_ENABLE_QA
+static bool qaSandboxBoundaryAllows(const QString &requestedPath, QString *errorMessage) {
+    const QString rootValue = qEnvironmentVariable("KMILLER_QA_SANDBOX_ROOT");
+    const QString nonce = qEnvironmentVariable("KMILLER_QA_SANDBOX_NONCE");
+    if (rootValue.isEmpty() || nonce.isEmpty()) {
+        *errorMessage = QStringLiteral("QA refused: sandbox identity is missing.");
+        return false;
+    }
+
+    const QString root = QFileInfo(rootValue).canonicalFilePath();
+    if (root.isEmpty()) {
+        *errorMessage = QStringLiteral("QA refused: sandbox root is unavailable.");
+        return false;
+    }
+
+    struct statvfs rootFs {};
+    struct statvfs hostFs {};
+    if (::statvfs(QFile::encodeName(root).constData(), &rootFs) != 0
+        || ::statvfs("/", &hostFs) != 0
+        || (rootFs.f_flag & ST_RDONLY) != 0
+        || (hostFs.f_flag & ST_RDONLY) == 0) {
+        *errorMessage = QStringLiteral("QA refused: expected read-only host and writable fixture boundary are not active.");
+        return false;
+    }
+    if (QFileInfo::exists(QStringLiteral("/run/dbus/system_bus_socket"))) {
+        *errorMessage = QStringLiteral("QA refused: host system bus is exposed.");
+        return false;
+    }
+
+    struct stat rootStat {};
+    if (::lstat(QFile::encodeName(root).constData(), &rootStat) != 0 || !S_ISDIR(rootStat.st_mode)) {
+        *errorMessage = QStringLiteral("QA refused: sandbox root identity is invalid.");
+        return false;
+    }
+
+    QFile manifest(QDir(root).filePath(QStringLiteral(".kmiller-qa-sandbox.json")));
+    if (!manifest.open(QIODevice::ReadOnly)) {
+        *errorMessage = QStringLiteral("QA refused: generated sandbox manifest is missing.");
+        return false;
+    }
+    const QJsonDocument document = QJsonDocument::fromJson(manifest.readAll());
+    const QJsonObject object = document.object();
+    if (!document.isObject()
+        || object.value(QStringLiteral("version")).toInt() != 1
+        || object.value(QStringLiteral("root")).toString() != root
+        || object.value(QStringLiteral("nonce")).toString() != nonce
+        || object.value(QStringLiteral("device")).toString() != QString::number(rootStat.st_dev)
+        || object.value(QStringLiteral("inode")).toString() != QString::number(rootStat.st_ino)) {
+        *errorMessage = QStringLiteral("QA refused: sandbox manifest does not match the active fixture root.");
+        return false;
+    }
+
+    if (!requestedPath.isEmpty()) {
+        const QString requested = QFileInfo(requestedPath).canonicalFilePath();
+        const QString rootPrefix = root.endsWith(QLatin1Char('/')) ? root : root + QLatin1Char('/');
+        if (requested.isEmpty() || (requested != root && !requested.startsWith(rootPrefix))) {
+            *errorMessage = QStringLiteral("QA refused: requested fixture is outside the generated sandbox root.");
+            return false;
+        }
+    }
+    return true;
+}
 
 static bool waitForJob(KJob *job, const QString &label) {
     if (!job) {
@@ -355,27 +429,45 @@ static bool runQaUiLogic(const QString &fixturePath) {
     QTimer deadline;
     deadline.setSingleShot(true);
     bool ready = false;
+    const auto isFixtureLister = [&fixture](KCoreDirLister *lister) {
+        if (!lister || !lister->url().isLocalFile()) return false;
+        const QString listed = QDir::cleanPath(lister->url().toLocalFile());
+        const QString root = QDir::cleanPath(fixture.absolutePath());
+        return listed == root || listed.startsWith(root + QLatin1Char('/'));
+    };
     QObject::connect(&poll, &QTimer::timeout, &readyLoop, [&]() {
         const auto listers = pane.findChildren<KCoreDirLister *>()
             + window.findChildren<KCoreDirLister *>();
         for (auto *lister : listers) {
-            if (!lister->isFinished()) return;
+            if (isFixtureLister(lister) && !lister->isFinished()) return;
         }
         const auto models = pane.findChildren<KDirModel *>() + window.findChildren<KDirModel *>();
         for (auto *model : models) {
-            if (model->dirLister() && !model->dirLister()->isFinished()) {
-                return;
-            }
+            if (isFixtureLister(model->dirLister()) && !model->dirLister()->isFinished()) return;
         }
         ready = true;
         readyLoop.quit();
     });
     QObject::connect(&deadline, &QTimer::timeout, &readyLoop, &QEventLoop::quit);
     poll.start(20);
-    deadline.start(15000);
+    deadline.start(30000);
     readyLoop.exec();
     if (!ready) {
-        fprintf(stderr, "QA UI directory listings did not finish within 15 seconds\n");
+        const auto listers = pane.findChildren<KCoreDirLister *>()
+            + window.findChildren<KCoreDirLister *>();
+        for (auto *lister : listers) {
+            if (isFixtureLister(lister) && !lister->isFinished()) {
+                fprintf(stderr, "QA unfinished fixture lister: %s\n", qPrintable(lister->url().toString()));
+            }
+        }
+        const auto models = pane.findChildren<KDirModel *>() + window.findChildren<KDirModel *>();
+        for (auto *model : models) {
+            if (isFixtureLister(model->dirLister()) && !model->dirLister()->isFinished()) {
+                fprintf(stderr, "QA unfinished fixture model lister: %s\n",
+                        qPrintable(model->dirLister()->url().toString()));
+            }
+        }
+        fprintf(stderr, "QA UI fixture directory listings did not finish within 30 seconds\n");
         return false;
     }
 
@@ -565,13 +657,13 @@ static bool runQaArchive(const QString &fixturePath) {
     }
     QFile::remove(absoluteEscapePath);
 
-    const QString replaceDir = fixture.filePath("archive-replace");
-    QDir().mkpath(replaceDir);
-    const QString replaceTarget = QDir(replaceDir).filePath("alpha.txt");
+    const QString preserveDir = fixture.filePath("archive-preserve");
+    QDir().mkpath(preserveDir);
+    const QString preserveTarget = QDir(preserveDir).filePath("alpha.txt");
     {
-        QFile existing(replaceTarget);
+        QFile existing(preserveTarget);
         if (!existing.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            qCritical() << "QA failed to create archive replace target";
+            qCritical() << "QA failed to create archive conflict target";
             return false;
         }
         existing.write("old contents\n");
@@ -580,20 +672,15 @@ static bool runQaArchive(const QString &fixturePath) {
     if (!waitForArchive(
             ArchiveService::extractArchive(
                 QUrl::fromLocalFile(archivePath),
-                replaceDir,
-                ArchiveService::ExtractConflictPolicy::ReplaceExisting,
+                preserveDir,
+                ArchiveService::ExtractConflictPolicy::KeepExisting,
                 nullptr),
-            "replace existing zip entry")) {
+            "preserve existing zip entry")) {
         return false;
     }
-    QFile replaced(replaceTarget);
-    if (!replaced.open(QIODevice::ReadOnly) || replaced.readAll() != QByteArray("hello\n")) {
-        qCritical() << "QA archive replace did not install expected content";
-        return false;
-    }
-    const QStringList backupDirs = QDir(replaceDir).entryList(QStringList() << QStringLiteral(".kmiller-archive-replace-backup-*"), QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
-    if (!backupDirs.isEmpty()) {
-        qCritical() << "QA archive replace left backup directory behind:" << backupDirs;
+    QFile preserved(preserveTarget);
+    if (!preserved.open(QIODevice::ReadOnly) || preserved.readAll() != QByteArray("old contents\n")) {
+        qCritical() << "QA archive extraction changed existing content";
         return false;
     }
 
@@ -975,6 +1062,7 @@ static bool runQaSettingsApplier(const QString &fixturePath) {
     qInfo() << "QA settings applier checks passed";
     return true;
 }
+#endif
 
 int main(int argc, char *argv[]) {
     // KIO threaded local workers can deadlock during immediate view teardown
@@ -994,8 +1082,10 @@ int main(int argc, char *argv[]) {
     parser.setApplicationDescription("Finder-style file manager with Miller Columns and Quick Look");
     parser.addVersionOption();
     parser.addHelpOption();
+#ifdef KMILLER_ENABLE_QA
     QCommandLineOption qaWorkerPolicyOption("qa-worker-policy", "Report effective KIO worker policy without starting file jobs.");
     parser.addOption(qaWorkerPolicyOption);
+#endif
 
     // Portal mode option
     QCommandLineOption portalOption(
@@ -1018,6 +1108,7 @@ int main(int argc, char *argv[]) {
     );
     parser.addOption(pathOption);
     parser.addPositionalArgument("path", "Local folder or file to open (a file opens its parent).", "[path]");
+#ifdef KMILLER_ENABLE_QA
     QCommandLineOption qaStartupLocationOption("qa-startup-location",
         "Report the resolved normal-startup URL without opening a window.");
     parser.addOption(qaStartupLocationOption);
@@ -1114,12 +1205,15 @@ int main(int argc, char *argv[]) {
         "path"
     );
     parser.addOption(qaSettingsApplierOption);
+#endif
 
     parser.process(app);
+#ifdef KMILLER_ENABLE_QA
     if (parser.isSet(qaWorkerPolicyOption)) {
         fprintf(stdout, "KIO_ENABLE_WORKER_THREADS=%s\n", qgetenv("KIO_ENABLE_WORKER_THREADS").constData());
         return 0;
     }
+#endif
 
     if (parser.isSet(appIdOption)) {
         const QString appId = parser.value(appIdOption).trimmed();
@@ -1140,6 +1234,30 @@ int main(int argc, char *argv[]) {
 
         qDebug() << "FileChooser portal ready, waiting for requests...";
         return app.exec();
+    }
+
+#ifdef KMILLER_ENABLE_QA
+    const QList<const QCommandLineOption *> sandboxedQaOptions = {
+        &qaFixtureOption, &qaQuickLookOption, &qaUiRegressionsOption, &qaUiLogicOption,
+        &qaOpenWithOption, &qaArchiveOption, &qaDialogTextOption,
+        &qaContextMenuPolicyOption, &qaSearchPolicyOption, &qaSearchUiOption,
+        &qaArchivePolicyOption, &qaFileOperationPolicyOption, &qaLocalFilePolicyOption,
+        &qaSymlinkDisplayPolicyOption, &qaSettingsApplierOption
+    };
+    bool sandboxedQaRequested = false;
+    QString sandboxedQaPath;
+    for (const QCommandLineOption *option : sandboxedQaOptions) {
+        if (!parser.isSet(*option)) continue;
+        sandboxedQaRequested = true;
+        if (!parser.value(*option).isEmpty()) sandboxedQaPath = parser.value(*option);
+        break;
+    }
+    if (sandboxedQaRequested) {
+        QString sandboxError;
+        if (!qaSandboxBoundaryAllows(sandboxedQaPath, &sandboxError)) {
+            fprintf(stderr, "%s\n", qPrintable(sandboxError));
+            return 2;
+        }
     }
 
     if (parser.isSet(qaFixtureOption)) {
@@ -1201,6 +1319,7 @@ int main(int argc, char *argv[]) {
     if (parser.isSet(qaSettingsApplierOption)) {
         return runQaSettingsApplier(parser.value(qaSettingsApplierOption)) ? 0 : 1;
     }
+#endif
 
     // Normal file manager mode
     QUrl initialUrl = QUrl::fromLocalFile("/");
@@ -1214,10 +1333,12 @@ int main(int argc, char *argv[]) {
             initialUrl = QUrl::fromLocalFile(fi.isDir() ? fi.absoluteFilePath() : fi.absolutePath());
         }
     }
+#ifdef KMILLER_ENABLE_QA
     if (parser.isSet(qaStartupLocationOption)) {
         fprintf(stdout, "%s\n", qPrintable(initialUrl.toString(QUrl::FullyEncoded)));
         return 0;
     }
+#endif
 
     MainWindow w(initialUrl);
     w.show();

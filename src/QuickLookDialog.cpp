@@ -1,4 +1,5 @@
 #include "QuickLookDialog.h"
+#include "BoundedImageLoader.h"
 #include "PdfPaper.h"
 #include "Pane.h"
 #include <QVBoxLayout>
@@ -563,23 +564,29 @@ QuickLookDialog::QuickLookDialog(Pane *parentPane) : QDialog(parentPane), pane(p
 
 void QuickLookDialog::showImage(const QString &path) {
     auto *label = qobject_cast<QLabel*>(stack->widget(0));
-    QImageReader reader(path);
-    reader.setAutoTransform(true);
-    const QImage img = reader.read();
-    if (img.isNull()) { showUnsupported(path, "Unreadable image"); return; }
-
-    // Scale to fit dialog while preserving aspect ratio
-    int availableWidth = width() - 2;
-    int availableHeight = height() - filenameLabel->height() - 2;
-
-    QPixmap pixmap = QPixmap::fromImage(img);
-    if (pixmap.width() > availableWidth || pixmap.height() > availableHeight) {
-        pixmap = pixmap.scaled(availableWidth, availableHeight,
-                              Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    }
-
-    label->setPixmap(pixmap);
+    if (!label) return;
+    label->clear();
     stack->setCurrentIndex(0);
+
+    const quint64 requestId = ++m_imageRequestId;
+    const QSize target(qMax(1, width() - 2),
+                       qMax(1, height() - filenameLabel->height() - 2));
+    auto *watcher = new QFutureWatcher<BoundedImageLoader::Result>(this);
+    connect(watcher, &QFutureWatcher<BoundedImageLoader::Result>::finished, this,
+            [this, watcher, requestId, path, label]() {
+        const BoundedImageLoader::Result result = watcher->result();
+        watcher->deleteLater();
+        if (requestId != m_imageRequestId || path != currentFilePath) return;
+        if (!result.success()) {
+            showUnsupported(path, result.error);
+            return;
+        }
+        label->setPixmap(QPixmap::fromImage(result.image));
+        stack->setCurrentIndex(0);
+    });
+    watcher->setFuture(QtConcurrent::run([path, target]() {
+        return BoundedImageLoader::load(path, target);
+    }));
 }
 
 QuickLookDialog::~QuickLookDialog() = default;

@@ -5,13 +5,15 @@
 #include <QString>
 #include <QUrl>
 
+#include <atomic>
+#include <memory>
+
 class ArchiveService : public QObject {
     Q_OBJECT
 
 public:
     enum class ExtractConflictPolicy {
         KeepExisting,
-        ReplaceExisting,
     };
 
     static QString defaultArchiveExtension();
@@ -30,9 +32,14 @@ public:
 signals:
     void finished(bool success, const QString &errorMessage);
 
+public slots:
+    void cancel();
+
 private:
     explicit ArchiveService(QObject *parent = nullptr);
 
     void startCreate(const QStringList &sourcePaths, const QString &archivePath);
     void startExtract(const QString &archivePath, const QString &destinationPath, ExtractConflictPolicy conflictPolicy);
+
+    std::shared_ptr<std::atomic_bool> m_cancelRequested;
 };

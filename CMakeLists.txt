@@ -18,17 +18,19 @@ set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Multimedia MultimediaWidgets DBus Concurrent)
 find_package(KF6KIO REQUIRED)               # provides KF6::KIOCore/KIOWidgets/KIOFileWidgets
-find_package(Poppler REQUIRED COMPONENTS Qt6)
+# ECM's Poppler::Qt6 target also links Poppler's private core SONAME directly.
+# Use the public Qt wrapper package instead so rolling core-ABI updates remain
+# an implementation detail of the matching poppler-qt6 system package.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(PopplerQt6 REQUIRED IMPORTED_TARGET poppler-qt6)
 find_package(KF6Archive REQUIRED)
 find_package(KF6WidgetsAddons REQUIRED)
 
 # ===== Sources / target =====
+option(KMILLER_ENABLE_QA "Compile internal QA command modes into kmiller" OFF)
+
 add_executable(kmiller
     src/main.cpp
-    src/QuickLookQa.cpp
-    src/QuickLookQa.h
-    src/UiRegressionQa.cpp
-    src/UiRegressionQa.h
     src/MainWindow.cpp
     src/MainWindow.h
     src/Pane.cpp
@@ -71,7 +73,20 @@ add_executable(kmiller
     src/SymlinkItemDelegate.h
     src/ArchiveService.cpp
     src/ArchiveService.h
+    src/SafeFileCreator.cpp
+    src/SafeFileCreator.h
+    src/BoundedImageLoader.cpp
+    src/BoundedImageLoader.h
 )
+
+if(KMILLER_ENABLE_QA)
+  target_sources(kmiller PRIVATE
+    src/QuickLookQa.cpp
+    src/QuickLookQa.h
+    src/UiRegressionQa.cpp
+    src/UiRegressionQa.h)
+  target_compile_definitions(kmiller PRIVATE KMILLER_ENABLE_QA=1)
+endif()
 
 target_include_directories(kmiller PRIVATE src)
 
@@ -85,7 +100,7 @@ target_link_libraries(kmiller
     KF6::WidgetsAddons
     KF6::KIOWidgets
     KF6::KIOFileWidgets
-    Poppler::Qt6
+    PkgConfig::PopplerQt6
     KF6::Archive
 )
 # ===== Install rules =====
@@ -166,6 +181,22 @@ if(KMILLER_ENABLE_TESTS)
   target_link_libraries(kmiller_archive_safety PRIVATE Qt6::Core Qt6::Concurrent KF6::Archive)
   add_test(NAME kmiller_archive_safety COMMAND kmiller_archive_safety)
   set_tests_properties(kmiller_archive_safety PROPERTIES TIMEOUT 60)
+  add_executable(kmiller_safe_file_creation
+    tests/safe_file_creation/regression.cpp
+    src/SafeFileCreator.cpp
+    src/SafeFileCreator.h)
+  target_include_directories(kmiller_safe_file_creation PRIVATE src)
+  target_link_libraries(kmiller_safe_file_creation PRIVATE Qt6::Core)
+  add_test(NAME kmiller_safe_file_creation COMMAND kmiller_safe_file_creation)
+  set_tests_properties(kmiller_safe_file_creation PROPERTIES TIMEOUT 15)
+  add_executable(kmiller_bounded_image_loader
+    tests/bounded_image_loader/regression.cpp
+    src/BoundedImageLoader.cpp
+    src/BoundedImageLoader.h)
+  target_include_directories(kmiller_bounded_image_loader PRIVATE src)
+  target_link_libraries(kmiller_bounded_image_loader PRIVATE Qt6::Core Qt6::Gui)
+  add_test(NAME kmiller_bounded_image_loader COMMAND kmiller_bounded_image_loader)
+  set_tests_properties(kmiller_bounded_image_loader PROPERTIES TIMEOUT 15)
   foreach(_release 5.25.5 5.25.5-rc2 v5.25.5-rc2 5.25.5-8-ge4f2520-dirty)
     string(REGEX REPLACE "^v" "" _expected "${_release}")
     add_test(NAME "kmiller_version_${_release}" COMMAND ${CMAKE_COMMAND}
@@ -179,18 +210,20 @@ if(KMILLER_ENABLE_TESTS)
     -DKMILLER_VERSION=5.25.5/invalid
     -P "${CMAKE_SOURCE_DIR}/tests/smoke/version_identity.cmake")
   set_tests_properties(kmiller_version_invalid PROPERTIES WILL_FAIL TRUE)
-  add_test(NAME kmiller_worker_policy_default COMMAND ${CMAKE_COMMAND} -E env
-    --unset=KIO_ENABLE_WORKER_THREADS QT_QPA_PLATFORM=offscreen
-    $<TARGET_FILE:kmiller> --qa-worker-policy)
-  set_tests_properties(kmiller_worker_policy_default PROPERTIES
-    PASS_REGULAR_EXPRESSION "KIO_ENABLE_WORKER_THREADS=0" TIMEOUT 15)
-  foreach(worker_value IN ITEMS 0 1)
-    add_test(NAME kmiller_worker_policy_override_${worker_value} COMMAND ${CMAKE_COMMAND} -E env
-      KIO_ENABLE_WORKER_THREADS=${worker_value} QT_QPA_PLATFORM=offscreen
+  if(KMILLER_ENABLE_QA)
+    add_test(NAME kmiller_worker_policy_default COMMAND ${CMAKE_COMMAND} -E env
+      --unset=KIO_ENABLE_WORKER_THREADS QT_QPA_PLATFORM=offscreen
       $<TARGET_FILE:kmiller> --qa-worker-policy)
-    set_tests_properties(kmiller_worker_policy_override_${worker_value} PROPERTIES
-      PASS_REGULAR_EXPRESSION "KIO_ENABLE_WORKER_THREADS=${worker_value}" TIMEOUT 15)
-  endforeach()
+    set_tests_properties(kmiller_worker_policy_default PROPERTIES
+      PASS_REGULAR_EXPRESSION "KIO_ENABLE_WORKER_THREADS=0" TIMEOUT 15)
+    foreach(worker_value IN ITEMS 0 1)
+      add_test(NAME kmiller_worker_policy_override_${worker_value} COMMAND ${CMAKE_COMMAND} -E env
+        KIO_ENABLE_WORKER_THREADS=${worker_value} QT_QPA_PLATFORM=offscreen
+        $<TARGET_FILE:kmiller> --qa-worker-policy)
+      set_tests_properties(kmiller_worker_policy_override_${worker_value} PROPERTIES
+        PASS_REGULAR_EXPRESSION "KIO_ENABLE_WORKER_THREADS=${worker_value}" TIMEOUT 15)
+    endforeach()
+  endif()
   add_test(
     NAME kmiller_linkage_smoke
     COMMAND ${CMAKE_SOURCE_DIR}/tests/smoke/ldd_no_missing.sh $<TARGET_FILE:kmiller>

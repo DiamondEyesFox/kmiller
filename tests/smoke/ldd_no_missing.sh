@@ -15,4 +15,11 @@ if [ -n "$MISSING" ]; then
   exit 1
 fi
 
+DIRECT_POPPLER_CORE="$(readelf -d "$BIN" | grep -E 'Shared library: \[libpoppler\.so\.[0-9]+' || true)"
+if [ -n "$DIRECT_POPPLER_CORE" ]; then
+  echo "Direct Poppler core linkage detected; link only the public Qt wrapper:" >&2
+  echo "$DIRECT_POPPLER_CORE" >&2
+  exit 1
+fi
+
 echo "ldd smoke passed for $BIN"

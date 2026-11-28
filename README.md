@@ -39,7 +39,7 @@ Package names vary by distribution. On Arch-style systems the required stack is:
 - CMake and a C++17 compiler
 - Qt 6 Widgets, Multimedia, DBus, Concurrent
 - KDE Frameworks 6: KIO and KArchive
-- Poppler Qt6
+- Poppler Qt6 and `pkg-config` (`poppler-qt6` and `pkgconf` on Arch)
 - extra-cmake-modules / ECM
 - dbus for QA sessions
 - Optional for GUI smoke tests: Xvfb (`xvfb-run`). If Xvfb is unavailable, `tools/qa_headless.sh` falls back to Qt's `offscreen` platform.

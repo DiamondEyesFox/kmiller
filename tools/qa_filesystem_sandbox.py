@@ -6,7 +6,9 @@ Only a fresh generated work directory is writable on the host. Private /tmp,
 not a confidentiality sandbox: host files remain readable. No native GUI.
 """
 import os
+import json
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
 import sys
@@ -32,6 +34,17 @@ def main():
     root = Path(tempfile.mkdtemp(prefix='kmiller-safe-')).resolve()
     work = root / 'work'
     work.mkdir(mode=0o700)
+    nonce = secrets.token_hex(32)
+    work_stat = work.stat()
+    manifest = work / '.kmiller-qa-sandbox.json'
+    manifest.write_text(json.dumps({
+        'version': 1,
+        'root': str(work),
+        'nonce': nonce,
+        'device': str(work_stat.st_dev),
+        'inode': str(work_stat.st_ino),
+    }, sort_keys=True) + '\n')
+    manifest.chmod(0o600)
     sentinel = root / 'outside-writable-root.txt'
     sentinel.write_text('untouched sentinel\n')
     (work / 'outside-link').symlink_to(sentinel)
@@ -44,6 +57,7 @@ def main():
            'QT_QPA_PLATFORM': 'offscreen', 'QT_ACCESSIBILITY': '0',
            'NO_AT_BRIDGE': '1', 'KMILLER_DISABLE_JOB_UI': '1',
            'KMILLER_QA_KEEP': '1', 'KMILLER_QA_SANDBOX_ROOT': str(work),
+           'KMILLER_QA_SANDBOX_NONCE': nonce,
            'KMILLER_QA_EVIDENCE_DIR': str(work / 'evidence')}
     for folder in ('home', 'config', 'cache', 'data', 'runtime'):
         (work / folder).mkdir(mode=0o700)

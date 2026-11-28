@@ -34,6 +34,7 @@
 #include <QPdfWriter>
 #include <QPainter>
 #include <QProgressDialog>
+#include <QPushButton>
 #include <QHelpEvent>
 #include <QToolTip>
 #include <functional>
@@ -167,7 +168,9 @@ bool runUiRegressionQa(const QString &fixturePath) {
             || !progressCheck(progress->windowModality() == Qt::WindowModal,
                               "archive progress blocks only its owning window")
             || !progressCheck(progress->isVisible(),
-                              "archive progress is visible after mapping opportunity")) {
+                              "archive progress is visible after mapping opportunity")
+            || !progressCheck(progress->findChild<QPushButton *>() != nullptr,
+                              "archive progress exposes cancellation")) {
             progress->close();
             return false;
         }

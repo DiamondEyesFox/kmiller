@@ -8,6 +8,7 @@
 #include "PropertiesDialog.h"
 #include "FileOpsService.h"
 #include "ArchiveService.h"
+#include "BoundedImageLoader.h"
 #include "LocalFilePolicy.h"
 #include "OpenWithService.h"
 #include "PaneFileOperationCoordinator.h"
@@ -16,6 +17,7 @@
 #include "PaneSettingsApplier.h"
 #include "PaneArchivePolicy.h"
 #include "SymlinkItemDelegate.h"
+#include "SafeFileCreator.h"
 #include <KFilePreviewGenerator>
 
 // Qt Core
@@ -59,6 +61,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QProgressDialog>
+#include <QFutureWatcher>
 #include <QPushButton>
 #include <QShortcut>
 #include <QSlider>
@@ -70,6 +73,9 @@
 #include <QHBoxLayout>
 #include <QTreeView>
 #include <QVBoxLayout>
+#include <QtConcurrent/QtConcurrentRun>
+#include <algorithm>
+#include <cmath>
 
 // KDE Frameworks
 #include <KDirLister>
@@ -105,7 +111,7 @@ QProgressDialog *createBusyProgressDialog(QWidget *parent,
     auto *dialog = new QProgressDialog(labelText, QString(), 0, 0, owner);
     dialog->setObjectName(QStringLiteral("archiveBusyProgress"));
     dialog->setWindowTitle(title);
-    dialog->setCancelButton(nullptr);
+    dialog->setCancelButtonText(QStringLiteral("Cancel"));
     dialog->setWindowModality(Qt::WindowModal);
     dialog->setMinimumDuration(0);
     dialog->setAutoClose(false);
@@ -1036,6 +1042,7 @@ void Pane::setFollowSymlinks(bool follow) {
 }
 
 void Pane::clearPreview() {
+    ++m_previewImageRequestId;
     if (previewImage) previewImage->setPixmap(QPixmap());
     if (previewText)  previewText->setPlainText(QString());
 }
@@ -1067,13 +1074,21 @@ void Pane::updatePreviewForUrl(const QUrl &u) {
     }
 
     if (isImageFile(path)) {
-        QPixmap pm(path);
-        if (!pm.isNull()) {
-            // fit-to-pane while preserving aspect ratio
-            const int w = previewImage->width()  > 0 ? previewImage->width()  : 600;
-            const int h = previewImage->height() > 0 ? previewImage->height() : 300;
-            previewImage->setPixmap(pm.scaled(w, h, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-        }
+        const QSize target(previewImage->width() > 0 ? previewImage->width() : 600,
+                           previewImage->height() > 0 ? previewImage->height() : 300);
+        const quint64 requestId = m_previewImageRequestId;
+        auto *watcher = new QFutureWatcher<BoundedImageLoader::Result>(this);
+        connect(watcher, &QFutureWatcher<BoundedImageLoader::Result>::finished, this,
+                [this, watcher, requestId, path]() {
+            const BoundedImageLoader::Result result = watcher->result();
+            watcher->deleteLater();
+            if (requestId != m_previewImageRequestId || !previewImage) return;
+            if (result.success()) previewImage->setPixmap(QPixmap::fromImage(result.image));
+            else previewText->setPlainText(QFileInfo(path).fileName() + QStringLiteral("\n") + result.error);
+        });
+        watcher->setFuture(QtConcurrent::run([path, target]() {
+            return BoundedImageLoader::load(path, target);
+        }));
         previewText->setPlainText(QString("%1 — %2 KB")
                                   .arg(fi.fileName())
                                   .arg((fi.size()+1023)/1024));
@@ -1087,7 +1102,11 @@ void Pane::updatePreviewForUrl(const QUrl &u) {
             doc->setRenderHint(Poppler::Document::TextAntialiasing);
             std::unique_ptr<Poppler::Page> page(doc->page(0));
             if (page) {
-                QImage img = onWhitePdfPaper(page->renderToImage(120.0, 120.0));
+                const QSizeF points = page->pageSizeF();
+                const double dpi = std::isfinite(points.width()) && std::isfinite(points.height())
+                    && points.width() > 0 && points.height() > 0
+                    ? std::min(120.0, 2048.0 * 72.0 / std::max(points.width(), points.height())) : 0.0;
+                QImage img = dpi > 0 ? onWhitePdfPaper(page->renderToImage(dpi, dpi)) : QImage();
                 if (!img.isNull()) {
                     previewImage->setPixmap(QPixmap::fromImage(img).scaled(
                         previewImage->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
@@ -1817,17 +1836,13 @@ void Pane::createNewFileIn(const QUrl &targetFolder) {
     QString fileName = QInputDialog::getText(this, "New File", "File name:", QLineEdit::Normal, QString(), &ok);
     if (!ok || fileName.trimmed().isEmpty()) return;
 
-    QString filePath = QDir(destinationUrl.toLocalFile()).filePath(fileName.trimmed());
-    QFile file(filePath);
-    if (file.exists()) {
-        QMessageBox::warning(this, "New File", QString("A file named \"%1\" already exists.").arg(fileName));
+    const QString requestedName = fileName.trimmed();
+    const SafeFileCreator::Result result = SafeFileCreator::createEmptyFile(
+        destinationUrl.toLocalFile(), requestedName);
+    if (!result.success()) {
+        QMessageBox::warning(this, "New File", result.message);
         return;
     }
-    if (!file.open(QIODevice::WriteOnly)) {
-        QMessageBox::warning(this, "New File", QString("Failed to create file:\n%1").arg(filePath));
-        return;
-    }
-    file.close();
 
     // Refresh directory listing
     if (dirModel) {
@@ -1894,10 +1909,22 @@ void Pane::generateThumbnail(const QUrl &url) const {
     QPixmap thumbnail;
     
     if (isImageFile(path)) {
-        QPixmap original(path);
-        if (!original.isNull()) {
-            thumbnail = original.scaled(128, 128, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        }
+        auto *owner = const_cast<Pane *>(this);
+        auto *watcher = new QFutureWatcher<BoundedImageLoader::Result>(owner);
+        QPointer<Pane> guarded(owner);
+        connect(watcher, &QFutureWatcher<BoundedImageLoader::Result>::finished, owner,
+                [guarded, watcher, url, thumbPath]() {
+            const BoundedImageLoader::Result result = watcher->result();
+            watcher->deleteLater();
+            if (!guarded || !result.success()) return;
+            const QPixmap pixmap = QPixmap::fromImage(result.image);
+            pixmap.save(thumbPath, "PNG");
+            if (guarded->thumbs) guarded->thumbs->put(url, pixmap);
+        });
+        watcher->setFuture(QtConcurrent::run([path]() {
+            return BoundedImageLoader::load(path, QSize(128, 128));
+        }));
+        return;
     } else if (fi.suffix().compare("pdf", Qt::CaseInsensitive) == 0) {
         std::unique_ptr<Poppler::Document> doc(Poppler::Document::load(path));
         if (doc) {
@@ -1905,7 +1932,11 @@ void Pane::generateThumbnail(const QUrl &url) const {
             doc->setRenderHint(Poppler::Document::TextAntialiasing);
             std::unique_ptr<Poppler::Page> page(doc->page(0));
             if (page) {
-                QImage img = onWhitePdfPaper(page->renderToImage(96.0, 96.0));
+                const QSizeF points = page->pageSizeF();
+                const double dpi = std::isfinite(points.width()) && std::isfinite(points.height())
+                    && points.width() > 0 && points.height() > 0
+                    ? std::min(96.0, 512.0 * 72.0 / std::max(points.width(), points.height())) : 0.0;
+                QImage img = dpi > 0 ? onWhitePdfPaper(page->renderToImage(dpi, dpi)) : QImage();
                 if (!img.isNull()) {
                     thumbnail = QPixmap::fromImage(img).scaled(128, 128, Qt::KeepAspectRatio, Qt::SmoothTransformation);
                 }
@@ -2515,6 +2546,7 @@ void Pane::compressSelected() {
         tr("Creating \"%1\"...").arg(archiveName));
     QTimer::singleShot(0, this, [this, progress, urls, archivePath, archiveName] {
         ArchiveService *service = ArchiveService::createArchive(urls, archivePath, this);
+        connect(progress, &QProgressDialog::canceled, service, &ArchiveService::cancel);
         connect(service, &ArchiveService::finished, this, [this, progress, archiveName](bool success, const QString &errorMessage) {
             progress->close();
             progress->deleteLater();
@@ -2589,60 +2621,7 @@ void Pane::runArchiveExtraction(const QUrl &archiveUrl, const QString &extractDi
         return;
     }
 
-    ArchiveService::ExtractConflictPolicy conflictPolicy = ArchiveService::ExtractConflictPolicy::KeepExisting;
-    if (ArchiveService::canPreviewExtractionConflicts(archivePath)) {
-        QString conflictError;
-        const QStringList conflicts = ArchiveService::listExtractionConflicts(archiveUrl, extractDir, &conflictError);
-        if (!conflictError.isEmpty()) {
-            QMessageBox::warning(
-                this,
-                tr("Extraction Failed"),
-                conflictError);
-            return;
-        }
-
-        if (!conflicts.isEmpty()) {
-            QMessageBox conflictDialog(this);
-            conflictDialog.setIcon(QMessageBox::Warning);
-            conflictDialog.setWindowTitle(tr("Files Already Exist"));
-            conflictDialog.setText(
-                tr("%1 item(s) from \"%2\" already exist in \"%3\".")
-                    .arg(conflicts.size())
-                    .arg(fi.fileName(), QDir::toNativeSeparators(extractDir)));
-            conflictDialog.setInformativeText(
-                tr("Choose whether to replace the existing items or extract into a new folder instead."));
-            conflictDialog.setDetailedText(conflicts.join(QLatin1Char('\n')));
-
-            QPushButton *newFolderButton = qobject_cast<QPushButton*>(conflictDialog.addButton(tr("Extract to New Folder"), QMessageBox::AcceptRole));
-            QPushButton *replaceButton = qobject_cast<QPushButton*>(conflictDialog.addButton(tr("Replace Existing"), QMessageBox::DestructiveRole));
-            QPushButton *cancelButton = qobject_cast<QPushButton*>(conflictDialog.addButton(QMessageBox::Cancel));
-            conflictDialog.setDefaultButton(newFolderButton);
-
-            const QString previewText = PaneArchivePolicy::summarizeConflictPaths(conflicts);
-            if (!previewText.isEmpty()) {
-                conflictDialog.setInformativeText(
-                    tr("Choose whether to replace the existing items or extract into a new folder instead.\n\n%1")
-                        .arg(previewText));
-            }
-
-            conflictDialog.exec();
-
-            if (conflictDialog.clickedButton() == cancelButton) {
-                return;
-            }
-            if (conflictDialog.clickedButton() == newFolderButton) {
-                const QString baseFolderName = PaneArchivePolicy::stripKnownArchiveExtension(fi.fileName());
-                const QString alternateExtractDir = PaneArchivePolicy::uniqueChildPath(extractDir, baseFolderName);
-                runArchiveExtraction(archiveUrl, alternateExtractDir);
-                return;
-            }
-            if (conflictDialog.clickedButton() == replaceButton) {
-                conflictPolicy = ArchiveService::ExtractConflictPolicy::ReplaceExisting;
-            } else {
-                return;
-            }
-        }
-    }
+    const ArchiveService::ExtractConflictPolicy conflictPolicy = ArchiveService::ExtractConflictPolicy::KeepExisting;
 
     QProgressDialog *progress = createBusyProgressDialog(
         this,
@@ -2650,6 +2629,7 @@ void Pane::runArchiveExtraction(const QUrl &archiveUrl, const QString &extractDi
         tr("Extracting \"%1\"...").arg(fi.fileName()));
     QTimer::singleShot(0, this, [this, progress, archiveUrl, extractDir, conflictPolicy, fi] {
         ArchiveService *service = ArchiveService::extractArchive(archiveUrl, extractDir, conflictPolicy, this);
+        connect(progress, &QProgressDialog::canceled, service, &ArchiveService::cancel);
         connect(service, &ArchiveService::finished, this, [this, progress, fi, extractDir](bool success, const QString &errorMessage) {
             progress->close();
             progress->deleteLater();

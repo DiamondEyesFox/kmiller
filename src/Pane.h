@@ -216,6 +216,7 @@ private:
     bool m_showHiddenFiles = false;
     bool m_showFileExtensions = true;
     bool m_followSymlinks = false;
+    quint64 m_previewImageRequestId = 0;
     
     PaneNavigationState m_navigationState;
 

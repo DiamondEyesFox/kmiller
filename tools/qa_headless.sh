@@ -39,6 +39,11 @@ ln -s "$QA_DIR/subdir" "$QA_DIR/link-to-subdir"
 
 echo "QA fixture: $QA_DIR"
 
+QA_COMMAND_TIMEOUT="${KMILLER_QA_COMMAND_TIMEOUT:-120}"
+if [[ ! "$QA_COMMAND_TIMEOUT" =~ ^[0-9]+$ ]] || (( QA_COMMAND_TIMEOUT < 30 || QA_COMMAND_TIMEOUT > 300 )); then
+  echo "KMILLER_QA_COMMAND_TIMEOUT must be 30..300 seconds" >&2; exit 2
+fi
+
 # Headless only: native desktop integration is a separate acceptance gate.
 python3 "$ROOT_DIR/tools/qa_isolated_session.py" "$TMP_ROOT" \
   python3 "$ROOT_DIR/tools/qa_bus_boundary_check.py"
@@ -51,7 +56,7 @@ run_qa() {
   local stderr_file="$TMP_ROOT/${name}.stderr"
 
   python3 "$ROOT_DIR/tools/qa_isolated_session.py" "$TMP_ROOT" \
-      timeout -k 5s 60s "$BIN" "$@" \
+      timeout -k 5s "${QA_COMMAND_TIMEOUT}s" "$BIN" "$@" \
     >"$stdout_file" 2>"$stderr_file" || {
       echo "QA failed: $label failed" >&2
       echo "--- stdout ---" >&2

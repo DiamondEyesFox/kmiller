@@ -100,4 +100,5 @@ private:
     bool activeMediaIsVideo = false;
     bool retriedVideoWithoutAudio = false;
     quint64 m_directorySizeRequestId = 0;
+    quint64 m_imageRequestId = 0;
 };

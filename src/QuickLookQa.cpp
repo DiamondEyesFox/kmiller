@@ -95,7 +95,11 @@ bool runQuickLookQa(const QString &fixturePath) {
         qCritical() << "Quick Look QA widget discovery failed";
         return false;
     }
-    auto show = [&](const QString &file) { dialog.showFile(file); QApplication::processEvents(); };
+    auto show = [&](const QString &file) {
+        dialog.showFile(file);
+        QThreadPool::globalInstance()->waitForDone();
+        QApplication::processEvents();
+    };
     auto pdfReset = [&] {
         bool disabled = true;
         for (auto *shortcut : dialog.findChildren<QShortcut*>()) {
