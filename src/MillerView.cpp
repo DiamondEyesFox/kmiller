@@ -1095,7 +1095,9 @@ void MillerView::setShowHiddenFiles(bool show) {
     if (show) {
         filters |= QDir::Hidden;
     }
-    m_model->setFilter(filters);
+    if (m_model->filter() != filters) {
+        m_model->setFilter(filters);
+    }
 }
 
 void MillerView::setColumnWidth(int width) {
