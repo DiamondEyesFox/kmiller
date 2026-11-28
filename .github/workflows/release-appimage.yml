@@ -1,0 +1,194 @@
+name: Release AppImage
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to build and attach AppImage to (e.g. v5.25.5)"
+        required: true
+        default: "v5.25.5"
+      upload_to_release:
+        description: "Attach built AppImage + SHA256 to the GitHub Release"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-appimage:
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:24.04
+    steps:
+      - name: Determine release tag and version
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Install build and AppImage packaging dependencies (Ubuntu 24.04 + KDE Neon)
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl gnupg git build-essential cmake pkg-config \
+            file patchelf desktop-file-utils squashfs-tools zsync
+          curl -fsSL https://archive.neon.kde.org/public.key \
+            | gpg --dearmor -o /usr/share/keyrings/neon-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/neon-archive-keyring.gpg] https://archive.neon.kde.org/user noble main" \
+            > /etc/apt/sources.list.d/neon.list
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            kf6-extra-cmake-modules \
+            qt6-base-dev qt6-multimedia-dev qt6-svg-dev qt6-wayland-dev \
+            kf6-kio-dev kf6-karchive-dev kf6-kwidgetsaddons-dev \
+            libpoppler-qt6-dev \
+            kio-extras \
+            breeze-icon-theme \
+            dbus
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - name: Configure, build, and test Release binary
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DKMILLER_ENABLE_QA=OFF \
+            -DKMILLER_VERSION="${{ steps.meta.outputs.version }}"
+          cmake --build build --parallel "$(nproc)"
+          ctest --test-dir build --output-on-failure
+          ./build/kmiller --version
+
+      - name: Stage AppDir and bundle KIO workers
+        run: |
+          rm -rf AppDir
+          DESTDIR="$PWD/AppDir" cmake --install build --prefix /usr
+
+          # Ensure 128x128 PNG icon and desktop entry exist for AppImage packaging
+          test -f AppDir/usr/share/icons/hicolor/128x128/apps/kmiller.png
+          test -f AppDir/usr/share/applications/kmiller.desktop
+
+          # Bundle KF6 kioworker executable and KIO worker plugins
+          KIOWORKER_BIN="$(find /usr/lib /usr/libexec -name kioworker -type f 2>/dev/null | head -n 1)"
+          if [ -n "$KIOWORKER_BIN" ]; then
+            mkdir -p AppDir/usr/libexec/kf6
+            cp -L "$KIOWORKER_BIN" AppDir/usr/libexec/kf6/kioworker
+            chmod +x AppDir/usr/libexec/kf6/kioworker
+          fi
+
+          KIO_PLUGIN_DIR="$(find /usr/lib -path '*/qt6/plugins/kf6/kio' -type d 2>/dev/null | head -n 1)"
+          if [ -n "$KIO_PLUGIN_DIR" ]; then
+            mkdir -p AppDir/usr/plugins/kf6/kio
+            for worker in kio_file.so kio_trash.so kio_remote.so kio_filenamesearch.so sftp.so smb.so mtp.so afc.so fish.so nfs.so kio_ftp.so; do
+              if [ -f "$KIO_PLUGIN_DIR/$worker" ]; then
+                cp -L "$KIO_PLUGIN_DIR/$worker" AppDir/usr/plugins/kf6/kio/
+              fi
+            done
+          fi
+
+          # Write custom AppRun wiring Qt/KF6 plugin and KIO worker paths cleanly
+          cat > AppDir/AppRun << 'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          HERE="$(dirname "$(readlink -f "${0}")")"
+          export LD_LIBRARY_PATH="$HERE/usr/lib:$HERE/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export QT_PLUGIN_PATH="$HERE/usr/plugins:$HERE/usr/lib/x86_64-linux-gnu/qt6/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+          export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+          export PATH="$HERE/usr/bin:$HERE/usr/libexec/kf6:$PATH"
+          export KIO_ENABLE_WORKER_THREADS="${KIO_ENABLE_WORKER_THREADS:-0}"
+          exec "$HERE/usr/bin/kmiller" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+
+      - name: Download linuxdeploy, Qt plugin, and appimagetool
+        run: |
+          mkdir -p tools-appimage
+          curl -fsSL -o tools-appimage/linuxdeploy-x86_64.AppImage \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          curl -fsSL -o tools-appimage/linuxdeploy-plugin-qt-x86_64.AppImage \
+            https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          curl -fsSL -o tools-appimage/appimagetool-x86_64.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x tools-appimage/*.AppImage
+
+      - name: Build AppImage and checksum
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          QMAKE: /usr/bin/qmake6
+          EXTRA_QT_PLUGINS: "svg;iconengines;imageformats;multimedia;wayland-graphics-integration-client;wayland-shell-integration;wayland-decoration-client"
+          NO_STRIP: "1"
+        run: |
+          if [ ! -x "$QMAKE" ]; then
+            QMAKE="$(find /usr/lib /usr/bin -name qmake6 -o -name qmake 2>/dev/null | grep qt6 | head -n 1)"
+            export QMAKE
+          fi
+          echo "Using QMAKE=$QMAKE"
+
+          DEPLOY_ARGS=()
+          if [ -x AppDir/usr/libexec/kf6/kioworker ]; then
+            DEPLOY_ARGS+=(--deploy-deps-only=AppDir/usr/libexec/kf6/kioworker)
+          fi
+          if [ -d AppDir/usr/plugins/kf6/kio ]; then
+            DEPLOY_ARGS+=(--deploy-deps-only=AppDir/usr/plugins/kf6/kio)
+          fi
+
+          PATH="$PWD/tools-appimage:$PATH" \
+          ./tools-appimage/linuxdeploy-x86_64.AppImage \
+            --appdir AppDir \
+            --executable AppDir/usr/bin/kmiller \
+            --desktop-file AppDir/usr/share/applications/kmiller.desktop \
+            --icon-file AppDir/usr/share/icons/hicolor/128x128/apps/kmiller.png \
+            --custom-apprun AppDir/AppRun \
+            "${DEPLOY_ARGS[@]}" \
+            --plugin qt
+
+          APPIMAGE_NAME="KMiller-${{ steps.meta.outputs.version }}-x86_64.AppImage"
+          ARCH=x86_64 ./tools-appimage/appimagetool-x86_64.AppImage AppDir "$APPIMAGE_NAME"
+          chmod +x "$APPIMAGE_NAME"
+          sha256sum "$APPIMAGE_NAME" > "${APPIMAGE_NAME}.sha256"
+          cat "${APPIMAGE_NAME}.sha256"
+
+          # Smoke-test the produced AppImage inside CI
+          "./$APPIMAGE_NAME" --appimage-extract-and-run --version | grep -F "KMiller ${{ steps.meta.outputs.version }}"
+          sha256sum -c "${APPIMAGE_NAME}.sha256"
+
+      - name: Upload AppImage workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KMiller-${{ steps.meta.outputs.version }}-x86_64-AppImage
+          path: |
+            KMiller-${{ steps.meta.outputs.version }}-x86_64.AppImage
+            KMiller-${{ steps.meta.outputs.version }}-x86_64.AppImage.sha256
+
+      - name: Attach AppImage to GitHub Release
+        if: github.event_name == 'push' || inputs.upload_to_release == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          apt-get install -y --no-install-recommends gh || true
+          if ! command -v gh >/dev/null 2>&1; then
+            curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+              | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg
+            echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+              > /etc/apt/sources.list.d/github-cli.list
+            apt-get update && apt-get install -y --no-install-recommends gh
+          fi
+          APPIMAGE_NAME="KMiller-${{ steps.meta.outputs.version }}-x86_64.AppImage"
+          gh release upload "${{ steps.meta.outputs.tag }}" \
+            "$APPIMAGE_NAME" \
+            "${APPIMAGE_NAME}.sha256" \
+            --clobber
