@@ -71,7 +71,7 @@ jobs:
             -DKMILLER_VERSION="${{ steps.meta.outputs.version }}"
           cmake --build build --parallel "$(nproc)"
           ctest --test-dir build --output-on-failure
-          ./build/kmiller --version
+          QT_QPA_PLATFORM=offscreen ./build/kmiller --version
 
       - name: Stage AppDir and bundle KIO workers
         run: |
@@ -163,7 +163,7 @@ jobs:
           cat "${APPIMAGE_NAME}.sha256"
 
           # Smoke-test the produced AppImage inside CI
-          "./$APPIMAGE_NAME" --appimage-extract-and-run --version | grep -F "KMiller ${{ steps.meta.outputs.version }}"
+          QT_QPA_PLATFORM=offscreen "./$APPIMAGE_NAME" --appimage-extract-and-run --version | grep -F "KMiller ${{ steps.meta.outputs.version }}"
           sha256sum -c "${APPIMAGE_NAME}.sha256"
 
       - name: Upload AppImage workflow artifact
