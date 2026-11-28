@@ -53,6 +53,7 @@ private slots:
     void quickLook();
     void showAbout();
     void goToFolder();
+    void connectToServer();
 private:
     friend bool runUiRegressionQa(const QString &fixturePath);
     QAction *actPreviewPane = nullptr;

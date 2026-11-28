@@ -101,8 +101,11 @@ int main(int argc, char *argv[]) {
         check(MillerView::resolveDropTarget({QUrl::fromLocalFile(srcFile)}, base, QString(), true, false, &dest)
                   && dest == QUrl::fromLocalFile(base),
               "copy drop into same parent directory allowed");
-        check(!MillerView::resolveDropTarget({QUrl(QStringLiteral("sftp://example.com/file.txt"))}, dirDest, QString(), false, false, &dest),
-              "non-local drop source rejected");
+        check(!MillerView::resolveDropTarget({QUrl(QStringLiteral("http://example.com/file.txt"))}, dirDest, QString(), false, false, &dest),
+              "unsupported non-filesystem drop source rejected");
+        check(MillerView::resolveDropTarget({QUrl(QStringLiteral("sftp://example.com/file.txt"))}, dirDest, QString(), false, false, &dest)
+                  && dest == QUrl::fromLocalFile(dirDest),
+              "supported KIO remote drop source resolves to local Miller column");
         check(MillerView::resolveDropTarget({QUrl::fromLocalFile(srcFile)}, dirA, symDir, false, false, &dest)
                   && dest == QUrl::fromLocalFile(dirA),
               "symlink folder drop target ignored when followSymlinks=false");

@@ -418,7 +418,7 @@ bool MillerView::resolveDropTarget(const QList<QUrl> &sourceUrls,
                                    bool copy,
                                    bool followSymlinks,
                                    QUrl *outDestination) {
-    if (sourceUrls.isEmpty() || !LocalFilePolicy::allLocalFiles(sourceUrls)) {
+    if (sourceUrls.isEmpty() || !LocalFilePolicy::allKioFileOpsSupported(sourceUrls)) {
         return false;
     }
 
@@ -441,6 +441,10 @@ bool MillerView::resolveDropTarget(const QList<QUrl> &sourceUrls,
 
     bool allSameParent = true;
     for (const QUrl &srcUrl : sourceUrls) {
+        if (!srcUrl.isLocalFile()) {
+            allSameParent = false;
+            continue;
+        }
         const QString srcPath = QDir::cleanPath(srcUrl.toLocalFile());
         if (srcPath.isEmpty()) {
             return false;
@@ -500,18 +504,22 @@ void MillerView::autoFitColumn(QListView *column) {
 
     const int rows = std::min(m_model->rowCount(rootIdx), kAutoFitScanCap);
     const QFontMetrics fm(column->font());
+    QFont italicFont = column->font();
+    italicFont.setItalic(true);
+    const QFontMetrics italicFm(italicFont);
     int maxTextWidth = 0;
     for (int i = 0; i < rows; ++i) {
         const QModelIndex idx = m_model->index(i, 0, rootIdx);
         QString label = m_model->fileName(idx);
         const QFileInfo fi = m_model->fileInfo(idx);
-        if (fi.isSymLink()) {
+        const bool isLink = fi.isSymLink();
+        if (isLink) {
             const auto state = QFileInfo::exists(fi.symLinkTarget())
                 ? SymlinkItemDelegate::LinkState::Link
                 : SymlinkItemDelegate::LinkState::BrokenLink;
             label = SymlinkItemDelegate::decoratedText(label, state, 0);
         }
-        maxTextWidth = std::max(maxTextWidth, fm.horizontalAdvance(label));
+        maxTextWidth = std::max(maxTextWidth, (isLink ? italicFm : fm).horizontalAdvance(label));
     }
 
     const int iconWidth = column->iconSize().isValid() ? column->iconSize().width() : 20;

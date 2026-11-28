@@ -12,11 +12,11 @@ Current status: **5.25.5-rc4 is the accepted local daily driver; public release 
 - Everyday local-file operations through KDE KIO: copy, move/cut-paste, duplicate, inline rename, Finder-style Batch Rename (with live preview and collision/name validation), trash, permanent delete, new folder, and atomic single-component new file.
 - Archive create/extract support for common formats through KDE KArchive, with QA coverage for basic extraction, unsafe-path/symlink/resource-limit rejection, cancellation, and non-destructive conflict handling.
 - Open With support with KDE service metadata and GIO/XDG fallback discovery for local files.
-- Symlink labels (`[link]` and `[broken link]`) in main views plus symlink target inspection in Properties.
+- Symlink styling uses *italicized* names for valid links (matching Dolphin) while preserving clear `[broken link]` labels and warning tint for dangling links, plus symlink target inspection in Properties.
 - Native conflict/progress stacking accepted on Hyprland, including Rename + Undo and Cancel scenarios on disposable fixtures.
 - Shared hidden-file settings across right-click View actions and newly opened tabs, plus optional tab session restore on startup.
-- Explicit local-files-only pre-release policy: local paths are supported; `trash:/` and internal `filenamesearch:/` views are allowed; other remote/non-local schemes are rejected with a status message instead of being a release claim.
-- Headless QA fixture covering file operations, local-file/unsupported-location policy, archive safety, Open With discovery, search behavior, settings application, dialog text, context-menu policy, symlink labels, Miller columns, Quick Look/preview, UI polish, batch rename, and startup smoke.
+- Phones, cameras, and network drives via KDE KIO (`mtp:/`, `afc:/`, `kdeconnect:/`, `sftp://`, `smb://`, `nfs://`, `ftp://`, `webdavs://`, `remote:/`): browse via the Places sidebar, `Go → Network`, `Go → Connect to Server…` (`Ctrl+K`), or `Go to Folder…` (`Ctrl+Shift+G`), with automatic switch from Miller to Details view (and automatic restore back to Miller on local folders) plus KIO copy, move, paste, drag-and-drop, open, rename, new folder, and permanent delete. Unsupported web/non-filesystem schemes (`http://`, `https://`, etc.) remain blocked.
+- Headless QA fixture covering file operations, local/remote KIO location policy, archive safety, Open With discovery, search behavior, settings application, dialog text, context-menu policy, symlink display styling, Miller columns, Quick Look/preview, UI polish, batch rename, and startup smoke.
 
 ## Known limitations
 
@@ -26,7 +26,7 @@ Treat these as explicit release limitations:
 - Archive operations present a visible indeterminate busy dialog. Truthful determinate percentage/current-item reporting is deferred for long jobs; progress is not simulated.
 - Long/cross-filesystem cancellation and partial-failure behavior still needs broader real-world validation beyond the accepted conflict/cancel fixtures.
 - Trash undo is wired through KIO, but should still be manually verified in the target desktop session before a public release.
-- Remote/network filesystem browsing and operations are intentionally not release claims for 5.25.5. Unsupported schemes such as `sftp://` and `ftp://` are blocked politely; use Dolphin/Thunar/KIO tools for remote locations.
+- Remote/device locations (`mtp:/`, `sftp://`, `smb://`, etc.) rely on installed KDE KIO workers (such as `kio-extras` and `kio-fuse`) and use Details/Icons/Compact views rather than Miller Columns. Local-only features (Quick Look inline previews, archive compress/extract, Batch Rename, Open Terminal, Create Symlink, and Properties) remain restricted to local files.
 - Portal/file-chooser integration exists but is experimental and is not installed by default.
 - Archive extraction uses in-process rollback and retains originals when recovery fails; it is not crash-durable or isolated from concurrent directory edits. RAR and archive/destination symlinks are refused. Compression requires a new output name. Linux `/proc` and `renameat2` are required; unsupported filesystems fail closed. Full directory metadata/xattr preservation is not guaranteed.
 - Advanced Dolphin features such as split panes, content indexing, tags, integrated terminal panels, plugins, and network-location management are out of scope for this release candidate.

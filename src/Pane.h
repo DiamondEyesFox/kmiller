@@ -190,6 +190,7 @@ private:
     class QLineEdit *searchBox = nullptr;
     QUrl m_preSearchUrl;
     int m_preSearchViewMode = -1;
+    int m_preRemoteViewMode = -1;
     QTimer *m_searchDebounce = nullptr;
 
     QSplitter *hsplit = nullptr;        // horizontal splitter: [stack] | [preview]

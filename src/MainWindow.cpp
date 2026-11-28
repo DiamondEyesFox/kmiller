@@ -1,6 +1,7 @@
 // Local headers
 #include "MainWindow.h"
 #include "DialogUtils.h"
+#include "LocalFilePolicy.h"
 #include "Pane.h"
 #include "SettingsDialog.h"
 
@@ -30,6 +31,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QShortcut>
 #include <QStatusBar>
 #include <QTabBar>
@@ -368,6 +370,8 @@ void MainWindow::buildMenus() {
     go->addSeparator();
     auto *actGoToFolder = go->addAction("Go to Folder…", [this]{ goToFolder(); });
     actGoToFolder->setShortcut(QKeySequence("Ctrl+Shift+G"));
+    auto *actConnectServer = go->addAction("Connect to Server…", [this]{ connectToServer(); });
+    actConnectServer->setShortcut(QKeySequence("Ctrl+K"));
     
     go->addSeparator();
     
@@ -384,6 +388,7 @@ void MainWindow::buildMenus() {
     go->addAction("Root (/)", [this]{ if (auto p=currentPane()) p->setUrl(QUrl::fromLocalFile("/")); });
     go->addAction("Applications (/usr/share/applications)", [this]{ if (auto p=currentPane()) p->setUrl(QUrl::fromLocalFile("/usr/share/applications")); });
     go->addSeparator();
+    go->addAction("Network", [this]{ if (auto p=currentPane()) p->setUrl(QUrl(QStringLiteral("remote:/"))); });
     go->addAction("Trash", [this]{ if (auto p=currentPane()) p->setUrl(QUrl(QStringLiteral("trash:/"))); });
 
     auto tools = menuBar()->addMenu("&Tools");
@@ -422,16 +427,43 @@ void MainWindow::buildMenus() {
     });
     help->addAction("About", this, &MainWindow::showAbout);
 }
+static QString tabTitleForUrl(const QUrl &url) {
+    if (url.isLocalFile()) {
+        const QString path = url.toLocalFile();
+        return (path == QLatin1String("/")) ? QStringLiteral("/") : QFileInfo(path).fileName();
+    }
+    const QString scheme = url.scheme().toLower();
+    if (scheme == QLatin1String("trash")) {
+        return QStringLiteral("Trash");
+    }
+    if (scheme == QLatin1String("filenamesearch")) {
+        return QStringLiteral("Search Results");
+    }
+    if (scheme == QLatin1String("remote") && (url.path().isEmpty() || url.path() == QLatin1String("/"))) {
+        return QStringLiteral("Network");
+    }
+    QString cleanPath = url.path();
+    while (cleanPath.size() > 1 && cleanPath.endsWith(QLatin1Char('/'))) {
+        cleanPath.chop(1);
+    }
+    if (!cleanPath.isEmpty() && cleanPath != QLatin1String("/")) {
+        const QString tail = QFileInfo(cleanPath).fileName();
+        if (!tail.isEmpty()) {
+            return tail;
+        }
+    }
+    if (!url.host().isEmpty()) {
+        return QStringLiteral("%1 (%2)").arg(url.host(), scheme);
+    }
+    if (!scheme.isEmpty()) {
+        return scheme.toUpper();
+    }
+    return url.toDisplayString();
+}
+
 void MainWindow::addInitialTab(const QUrl &url) {
     Pane *p = new Pane(url, this);
-    QString tabName;
-    if (url.isLocalFile()) {
-        QString path = url.toLocalFile();
-        tabName = (path == "/") ? "/" : QFileInfo(path).fileName();
-    } else {
-        tabName = url.toString();
-    }
-    int idx = tabs->addTab(p, tabName);
+    int idx = tabs->addTab(p, tabTitleForUrl(url));
     tabs->setCurrentIndex(idx);
 
     // Connect status updates
@@ -454,14 +486,7 @@ void MainWindow::addInitialTab(const QUrl &url) {
     connect(p, &Pane::urlChanged, this, [this, p](const QUrl &newUrl) {
         int tabIdx = tabs->indexOf(p);
         if (tabIdx >= 0) {
-            QString name;
-            if (newUrl.isLocalFile()) {
-                QString path = newUrl.toLocalFile();
-                name = (path == "/") ? "/" : QFileInfo(path).fileName();
-            } else {
-                name = newUrl.toString();
-            }
-            tabs->setTabText(tabIdx, name);
+            tabs->setTabText(tabIdx, tabTitleForUrl(newUrl));
         }
     });
 
@@ -1027,13 +1052,14 @@ void MainWindow::goToFolder() {
     );
     auto *layout = new QVBoxLayout(dialog);
 
-    auto *label = new QLabel("Enter the path to a folder:", dialog);
+    auto *label = new QLabel("Enter a folder path or location URL:", dialog);
     layout->addWidget(label);
 
     auto *lineEdit = new QLineEdit(dialog);
-    lineEdit->setPlaceholderText("/path/to/folder");
+    lineEdit->setPlaceholderText("/path/to/folder  or  sftp://server/path");
     if (auto *p = currentPane()) {
-        lineEdit->setText(p->currentUrl().toLocalFile());
+        const QUrl cur = p->currentUrl();
+        lineEdit->setText(cur.isLocalFile() ? cur.toLocalFile() : cur.toDisplayString());
     } else {
         lineEdit->setText(QDir::homePath());
     }
@@ -1058,6 +1084,21 @@ void MainWindow::goToFolder() {
         QString path = lineEdit->text().trimmed();
         if (path.isEmpty()) {
             dialog->close();
+            return;
+        }
+
+        if (!path.startsWith(QLatin1Char('/')) && !path.startsWith(QLatin1Char('~'))
+            && path.contains(QStringLiteral(":/"))) {
+            const QUrl targetUrl(path);
+            if (LocalFilePolicy::canBrowseLocation(targetUrl)) {
+                if (auto *p = currentPane()) {
+                    p->setUrl(targetUrl);
+                }
+                dialog->close();
+            } else {
+                QMessageBox::warning(this, "Unsupported Location",
+                    LocalFilePolicy::unsupportedLocationMessage(targetUrl, tr("Browsing")));
+            }
             return;
         }
 
@@ -1087,6 +1128,79 @@ void MainWindow::goToFolder() {
     connect(lineEdit, &QLineEdit::returnPressed, dialog, acceptPath);
     connect(closeOnCtrlL, &QShortcut::activated, dialog, &QDialog::close);
     connect(closeOnCtrlShiftG, &QShortcut::activated, dialog, &QDialog::close);
+
+    DialogUtils::presentDialog(dialog, lineEdit);
+}
+
+void MainWindow::connectToServer() {
+    auto *dialog = new QDialog;
+    DialogUtils::prepareModalDialog(dialog, this, "Connect to Server", QSize(500, 155));
+    dialog->setStyleSheet(
+        DialogUtils::finderDialogStyleSheet() +
+        "QLineEdit { "
+            "background-color: rgba(74, 78, 86, 240); "
+            "color: #f5f7fa; "
+            "border: 1px solid #6f7785; "
+            "border-radius: 6px; "
+            "padding: 4px 8px; "
+            "selection-background-color: #4a90e2; "
+        "}"
+        "QLineEdit:focus { border-color: #6db3ff; }"
+    );
+    auto *layout = new QVBoxLayout(dialog);
+
+    auto *label = new QLabel("Server or device address:", dialog);
+    layout->addWidget(label);
+
+    auto *lineEdit = new QLineEdit(dialog);
+    lineEdit->setPlaceholderText("sftp://user@server/path  or  smb://server/share");
+    if (auto *p = currentPane()) {
+        const QUrl cur = p->currentUrl();
+        if (LocalFilePolicy::isDeviceOrRemoteUrl(cur)) {
+            lineEdit->setText(cur.toDisplayString());
+            lineEdit->selectAll();
+        }
+    }
+    layout->addWidget(lineEdit);
+
+    auto *hint = new QLabel(
+        "Examples: sftp://user@host/home  •  smb://server/share  •  mtp:/  •  remote:/",
+        dialog);
+    hint->setStyleSheet("color: #aeb6c2; font-size: 11px;");
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+
+    auto *buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    if (auto *okBtn = buttonBox->button(QDialogButtonBox::Ok)) {
+        okBtn->setText("Connect");
+    }
+    layout->addWidget(buttonBox);
+
+    auto acceptUrl = [this, dialog, lineEdit]() {
+        const QString raw = lineEdit->text().trimmed();
+        if (raw.isEmpty()) {
+            dialog->close();
+            return;
+        }
+        const QUrl url(raw);
+        if (!url.isValid() || url.scheme().isEmpty() || !LocalFilePolicy::canBrowseLocation(url)) {
+            QMessageBox::warning(
+                this,
+                "Connect to Server",
+                QStringLiteral("Unsupported address \"%1\".\n\n"
+                               "Supported locations include sftp://, smb://, nfs://, ftp://, webdavs://, "
+                               "mtp:/, afc:/, kdeconnect:/, and remote:/.").arg(raw));
+            return;
+        }
+        if (auto *p = currentPane()) {
+            p->setUrl(url);
+        }
+        dialog->close();
+    };
+
+    connect(buttonBox, &QDialogButtonBox::accepted, dialog, acceptUrl);
+    connect(buttonBox, &QDialogButtonBox::rejected, dialog, &QDialog::close);
+    connect(lineEdit, &QLineEdit::returnPressed, dialog, acceptUrl);
 
     DialogUtils::presentDialog(dialog, lineEdit);
 }

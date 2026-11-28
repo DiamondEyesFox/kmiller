@@ -483,29 +483,53 @@ static bool runQaLocalFilePolicy(const QString &fixturePath) {
     }
 
     const QUrl localUrl = QUrl::fromLocalFile(fixture.absolutePath());
-    const QUrl remoteUrl(QStringLiteral("sftp://example.invalid/home/user"));
-    const QUrl ftpUrl(QStringLiteral("ftp://example.invalid/pub/file.txt"));
+    const QUrl sftpUrl(QStringLiteral("sftp://example.invalid/home/user"));
+    const QUrl smbUrl(QStringLiteral("smb://nas.local/media"));
+    const QUrl mtpUrl(QStringLiteral("mtp:/Phone/DCIM"));
+    const QUrl afcUrl(QStringLiteral("afc:/iPhone/DCIM"));
+    const QUrl kdeConnectUrl(QStringLiteral("kdeconnect://device-id/"));
+    const QUrl remoteUrl(QStringLiteral("remote:/"));
+    const QUrl httpUrl(QStringLiteral("http://example.invalid/index.html"));
+    const QUrl httpsUrl(QStringLiteral("https://example.invalid/page"));
     const QUrl trashUrl(QStringLiteral("trash:/"));
     const QUrl searchUrl(QStringLiteral("filenamesearch:/?search=alpha&url=file:///tmp&checkContent=no"));
 
-    if (!LocalFilePolicy::isLocalFile(localUrl) || !LocalFilePolicy::canBrowseLocation(localUrl)) {
+    if (!LocalFilePolicy::isLocalFile(localUrl)
+        || !LocalFilePolicy::canBrowseLocation(localUrl)
+        || !LocalFilePolicy::canUseKioFileOps(localUrl)) {
         fprintf(stderr, "KMiller QA local-file policy rejected local file URL\n");
         return false;
     }
-    if (LocalFilePolicy::isLocalFile(remoteUrl) || LocalFilePolicy::canBrowseLocation(remoteUrl)) {
-        fprintf(stderr, "KMiller QA local-file policy allowed sftp URL\n");
-        return false;
+    for (const QUrl &supportedRemote : {sftpUrl, smbUrl, mtpUrl, afcUrl, kdeConnectUrl, remoteUrl}) {
+        if (LocalFilePolicy::isLocalFile(supportedRemote)
+            || !LocalFilePolicy::isDeviceOrRemoteUrl(supportedRemote)
+            || !LocalFilePolicy::canBrowseLocation(supportedRemote)
+            || !LocalFilePolicy::canUseKioFileOps(supportedRemote)) {
+            fprintf(stderr, "KMiller QA local-file policy rejected supported device/remote URL: %s\n",
+                    qPrintable(supportedRemote.toString()));
+            return false;
+        }
     }
-    if (LocalFilePolicy::canBrowseLocation(ftpUrl)) {
-        fprintf(stderr, "KMiller QA local-file policy allowed ftp URL\n");
-        return false;
+    for (const QUrl &blockedUrl : {httpUrl, httpsUrl}) {
+        if (LocalFilePolicy::isLocalFile(blockedUrl)
+            || LocalFilePolicy::isDeviceOrRemoteUrl(blockedUrl)
+            || LocalFilePolicy::canBrowseLocation(blockedUrl)
+            || LocalFilePolicy::canUseKioFileOps(blockedUrl)) {
+            fprintf(stderr, "KMiller QA local-file policy allowed unsupported web URL: %s\n",
+                    qPrintable(blockedUrl.toString()));
+            return false;
+        }
     }
     if (!LocalFilePolicy::canBrowseLocation(trashUrl) || !LocalFilePolicy::canBrowseLocation(searchUrl)) {
         fprintf(stderr, "KMiller QA local-file policy rejected supported internal KIO URL\n");
         return false;
     }
-    if (LocalFilePolicy::allLocalFiles({localUrl, remoteUrl})) {
+    if (LocalFilePolicy::allLocalFiles({localUrl, sftpUrl})) {
         fprintf(stderr, "KMiller QA local-file policy treated mixed URL list as local\n");
+        return false;
+    }
+    if (!LocalFilePolicy::allKioFileOpsSupported({localUrl, sftpUrl, mtpUrl})) {
+        fprintf(stderr, "KMiller QA local-file policy rejected mixed local/KIO URL list\n");
         return false;
     }
 
@@ -514,17 +538,26 @@ static bool runQaLocalFilePolicy(const QString &fixturePath) {
     QObject::connect(&pane, &Pane::statusChanged, &pane, [&](int, int, qint64, const QString &extraInfo) {
         statusMessage = extraInfo;
     });
-    pane.setRoot(remoteUrl);
+    pane.setRoot(httpUrl);
     if (pane.currentUrl() != localUrl) {
         fprintf(stderr, "KMiller QA local-file policy navigated to unsupported URL\n");
         return false;
     }
-    if (!statusMessage.contains(QStringLiteral("local files only"), Qt::CaseInsensitive)
-        || !statusMessage.contains(QStringLiteral("sftp"), Qt::CaseInsensitive)) {
+    if (!statusMessage.contains(QStringLiteral("not supported"), Qt::CaseInsensitive)
+        || !statusMessage.contains(QStringLiteral("http"), Qt::CaseInsensitive)) {
         fprintf(stderr, "KMiller QA local-file policy did not report useful unsupported-location status\n");
         return false;
     }
-    if (!pane.canBrowseLocationForTesting(trashUrl) || pane.canBrowseLocationForTesting(remoteUrl)) {
+    const QString localOnlyMsg = pane.unsupportedLocationMessageForTesting(sftpUrl, QStringLiteral("Open Terminal"));
+    if (!localOnlyMsg.contains(QStringLiteral("local files only"), Qt::CaseInsensitive)
+        || !localOnlyMsg.contains(QStringLiteral("sftp"), Qt::CaseInsensitive)) {
+        fprintf(stderr, "KMiller QA local-file policy did not distinguish local-only operations on remote URLs\n");
+        return false;
+    }
+    if (!pane.canBrowseLocationForTesting(trashUrl)
+        || !pane.canBrowseLocationForTesting(sftpUrl)
+        || !pane.canBrowseLocationForTesting(mtpUrl)
+        || pane.canBrowseLocationForTesting(httpUrl)) {
         fprintf(stderr, "KMiller QA pane browse test helper disagrees with policy\n");
         return false;
     }
@@ -1018,11 +1051,15 @@ static bool runQaSymlinkDisplayPolicy() {
     if (SymlinkItemDelegate::decoratedText(QStringLiteral("folder"), SymlinkItemDelegate::LinkState::None, 0)
             != QStringLiteral("folder")
         || SymlinkItemDelegate::decoratedText(QStringLiteral("folder"), SymlinkItemDelegate::LinkState::Link, 0)
-            != QStringLiteral("folder [link]")
+            != QStringLiteral("folder")
         || SymlinkItemDelegate::decoratedText(QStringLiteral("folder"), SymlinkItemDelegate::LinkState::BrokenLink, 0)
             != QStringLiteral("folder [broken link]")
         || SymlinkItemDelegate::decoratedText(QStringLiteral("folder"), SymlinkItemDelegate::LinkState::Link, 1)
-            != QStringLiteral("folder")) {
+            != QStringLiteral("folder")
+        || SymlinkItemDelegate::isItalicForState(SymlinkItemDelegate::LinkState::None, 0)
+        || !SymlinkItemDelegate::isItalicForState(SymlinkItemDelegate::LinkState::Link, 0)
+        || !SymlinkItemDelegate::isItalicForState(SymlinkItemDelegate::LinkState::BrokenLink, 0)
+        || SymlinkItemDelegate::isItalicForState(SymlinkItemDelegate::LinkState::Link, 1)) {
         qCritical() << "QA symlink display policy failed";
         return false;
     }

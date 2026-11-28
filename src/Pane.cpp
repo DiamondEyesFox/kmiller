@@ -87,6 +87,7 @@
 #include <KJob>
 #include <KIO/CopyJob>
 #include <KIO/DeleteJob>
+#include <KIO/Global>
 #include <KIO/MkdirJob>
 #include <KUrlNavigator>
 #include <KIO/EmptyTrashJob>
@@ -723,24 +724,50 @@ void Pane::applyLocation(const QUrl &url) {
     }
     currentRoot = url;
     if (leavingSearch) {
-        const int mode = (!url.isLocalFile() && restoreMode == Miller) ? Details : restoreMode;
+        int mode = restoreMode;
+        if (!url.isLocalFile() && mode == Miller) {
+            m_preRemoteViewMode = Miller;
+            mode = Details;
+        } else if (url.isLocalFile() && m_preRemoteViewMode == Miller) {
+            m_preRemoteViewMode = -1;
+            mode = Miller;
+        }
         const QSignalBlocker blocker(viewBox);
         viewBox->setCurrentIndex(mode);
         stack->setCurrentIndex(mode);
     }
-    if (auto *l = dirModel->dirLister()) {
-        l->openUrl(url, KDirLister::OpenUrlFlags(KDirLister::Reload));
+
+    const bool autoLeaveMiller = !searching && !url.isLocalFile() && stack->currentWidget() == miller;
+    if (!autoLeaveMiller) {
+        if (auto *l = dirModel->dirLister()) {
+            l->openUrl(url, KDirLister::OpenUrlFlags(KDirLister::Reload));
+        }
     }
 
-    if (url.scheme() == QLatin1String("filenamesearch") && searchResultsView) {
+    if (searching && searchResultsView) {
         stack->setCurrentWidget(searchResultsView);
     // Miller view only supports local filesystem paths (QFileSystemModel).
-    // For other non-local URLs (trash:/, etc.), auto-switch to Details view
-    // which uses KDirModel and handles all KIO protocols.
-    } else if (!url.isLocalFile() && stack->currentWidget() == miller) {
-        viewBox->setCurrentIndex(Details);
+    // For non-local URLs (phones, network drives, trash:/), auto-switch to
+    // Details view which uses KDirModel/KIO and restore Miller when returning
+    // to a local folder.
+    } else if (autoLeaveMiller) {
+        m_preRemoteViewMode = Miller;
+        {
+            const QSignalBlocker blocker(viewBox);
+            viewBox->setCurrentIndex(Details);
+        }
         setViewMode(Details);
-    } else if (miller) {
+    } else if (url.isLocalFile() && m_preRemoteViewMode == Miller) {
+        m_preRemoteViewMode = -1;
+        {
+            const QSignalBlocker blocker(viewBox);
+            viewBox->setCurrentIndex(Miller);
+        }
+        setViewMode(Miller);
+        if (miller) {
+            miller->setRootUrl(url);
+        }
+    } else if (miller && url.isLocalFile()) {
         miller->setRootUrl(url);
     }
 
@@ -767,6 +794,23 @@ void Pane::syncNavigatorLocation(const QUrl &url) {
 void Pane::setViewMode(int idx) {
     if (!stack) return;
     if (idx < Icons || idx > Miller) return;
+
+    if (idx == Miller && currentRoot.isValid() && !currentRoot.isLocalFile()) {
+        const int fallback = (stack->currentWidget() == iconView)
+            ? Icons
+            : (stack->currentWidget() == compactView ? Compact : Details);
+        if (viewBox) {
+            const QSignalBlocker blocker(viewBox);
+            viewBox->setCurrentIndex(fallback);
+        }
+        emit statusChanged(0, 0, 0,
+            tr("Miller Columns is available for local folders; use Details, Icons, or Compact view for phones and network drives."));
+        return;
+    }
+
+    if (idx != Miller && currentRoot.isLocalFile()) {
+        m_preRemoteViewMode = -1;
+    }
 
     bool leavingMiller = (stack->currentWidget() == miller && idx != Miller);
 
@@ -886,10 +930,18 @@ void Pane::setViewMode(int idx) {
 }
 
 void Pane::goUp() {
-    if (!currentRoot.isLocalFile()) return;
-    QDir d(currentRoot.toLocalFile());
-    if (!d.cdUp()) return;
-    setRoot(QUrl::fromLocalFile(d.absolutePath()));
+    if (currentRoot.isLocalFile()) {
+        QDir d(currentRoot.toLocalFile());
+        if (!d.cdUp()) return;
+        setRoot(QUrl::fromLocalFile(d.absolutePath()));
+        return;
+    }
+    if (LocalFilePolicy::isDeviceOrRemoteUrl(currentRoot)) {
+        const QUrl up = KIO::upUrl(currentRoot);
+        if (up.isValid() && up != currentRoot && LocalFilePolicy::canBrowseLocation(up)) {
+            setRoot(up);
+        }
+    }
 }
 
 void Pane::goHome() { setRoot(QUrl::fromLocalFile(QDir::homePath())); }
@@ -949,7 +1001,7 @@ void Pane::onActivated(const QModelIndex &idx) {
             emit statusChanged(0, 0, 0, "Link folder not opened. Enable Follow symbolic links in Settings to navigate into it.");
         }
     } else {
-        if (!LocalFilePolicy::isLocalFile(url)) {
+        if (!LocalFilePolicy::canUseKioFileOps(url)) {
             emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(url, tr("Open")));
             return;
         }
@@ -1069,6 +1121,22 @@ void Pane::updatePreviewForUrl(const QUrl &u) {
     clearPreview();
     if (!u.isValid()) return;
     if (!LocalFilePolicy::isLocalFile(u)) {
+        if (LocalFilePolicy::isDeviceOrRemoteUrl(u)) {
+            const QString name = u.fileName().isEmpty() ? u.toDisplayString() : u.fileName();
+            QString summary = QString("%1\nLocation: %2").arg(name, u.toDisplayString());
+            if (dirModel) {
+                const QModelIndex idx = dirModel->indexForUrl(u);
+                if (idx.isValid()) {
+                    const KFileItem item = dirModel->itemForIndex(idx);
+                    if (!item.isNull() && !item.isDir() && item.size() > 0) {
+                        summary += QString("\nSize: %1").arg(QLocale().formattedDataSize(item.size()));
+                    }
+                }
+            }
+            summary += tr("\n\nInline previews are available for local files only.");
+            previewText->setPlainText(summary);
+            return;
+        }
         previewText->setPlainText(LocalFilePolicy::unsupportedLocationMessage(u, tr("Preview")));
         return;
     }
@@ -1204,7 +1272,7 @@ void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
     if (selectedUrls.isEmpty()) return;
 
     const QUrl firstUrl = selectedUrls.first();
-    const QFileInfo firstFi(firstUrl.toLocalFile());
+    const QFileInfo firstFi = firstUrl.isLocalFile() ? QFileInfo(firstUrl.toLocalFile()) : QFileInfo();
 
     QMenu menu;
 
@@ -1212,13 +1280,15 @@ void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
     const QMimeData *mimeData = clipboard->mimeData();
     const bool canPaste = mimeData && mimeData->hasUrls();
     const bool isCutOp = canPaste && isClipboardCutOperation();
+    const bool allLocal = LocalFilePolicy::allLocalFiles(selectedUrls);
+    const bool allKioOps = LocalFilePolicy::allKioFileOpsSupported(selectedUrls);
     const PaneContextMenuPolicy::SelectionContext context =
         PaneContextMenuPolicy::selectionContext(
             selectedUrls,
             currentRoot,
             canPaste,
             isCutOp,
-            isArchiveFile(firstUrl.toLocalFile()));
+            firstUrl.isLocalFile() && isArchiveFile(firstUrl.toLocalFile()));
     const PaneContextMenuPolicy::MenuText menuText = PaneContextMenuPolicy::menuText(context);
     const QUrl pasteDestination = PaneContextMenuPolicy::pasteDestination(context);
     const bool multiSelect = context.multiSelect;
@@ -1226,6 +1296,7 @@ void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
     // --- Open actions ---
     QAction *actOpen = menu.addAction(menuText.open);
     actOpen->setShortcut(QKeySequence("Ctrl+Down"));
+    actOpen->setEnabled(allKioOps);
 
     QAction *actOpenWith = menu.addAction("Open With...");
     actOpenWith->setEnabled(PaneContextMenuPolicy::canOpenWith(context));
@@ -1242,21 +1313,24 @@ void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
     // --- Edit actions ---
     QAction *actCut = menu.addAction(menuText.cut);
     actCut->setShortcut(QKeySequence::Cut);
+    actCut->setEnabled(allKioOps);
 
     QAction *actCopy = menu.addAction(menuText.copy);
     actCopy->setShortcut(QKeySequence::Copy);
+    actCopy->setEnabled(allKioOps);
 
     QAction *actCopyPath = menu.addAction("Copy Path");
     QAction *actCopyName = menu.addAction("Copy Name");
 
     QAction *actPaste = menu.addAction(menuText.paste);
     actPaste->setShortcut(QKeySequence::Paste);
-    actPaste->setEnabled(canPaste);
+    actPaste->setEnabled(canPaste && LocalFilePolicy::canUseKioFileOps(pasteDestination));
 
     menu.addSeparator();
 
     QAction *actDuplicate = menu.addAction(menuText.duplicate);
     actDuplicate->setShortcut(QKeySequence("Ctrl+D"));
+    actDuplicate->setEnabled(allLocal);
 
     QAction *actCreateSymlink = menu.addAction("Create Symlink...");
     actCreateSymlink->setEnabled(PaneContextMenuPolicy::canCreateSymlink(context));
@@ -1269,16 +1343,18 @@ void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
     actRename->setEnabled(PaneContextMenuPolicy::canRename(context));
 
     QAction *actBatchRename = nullptr;
-    if (multiSelect && LocalFilePolicy::allLocalFiles(selectedUrls)) {
+    if (multiSelect && allLocal) {
         actBatchRename = menu.addAction(tr("Batch Rename %1 Items…").arg(selectedUrls.size()));
     }
 
     // --- Delete actions ---
     QAction *actTrash = menu.addAction(menuText.trash);
     actTrash->setShortcut(QKeySequence("Ctrl+Backspace"));
+    actTrash->setEnabled(allLocal);
 
     QAction *actDelete = menu.addAction(menuText.deletePermanently);
     actDelete->setShortcut(QKeySequence("Shift+Delete"));
+    actDelete->setEnabled(allKioOps);
 
     menu.addSeparator();
 
@@ -1296,6 +1372,7 @@ void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
     } else {
         // Show Compress for any selection (including multiple files)
         actCompress = menu.addAction(menuText.compress);
+        actCompress->setEnabled(allLocal && LocalFilePolicy::isLocalFile(currentRoot));
     }
 
     menu.addSeparator();
@@ -1329,8 +1406,16 @@ void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
 
     // Handle actions
     if (chosen == actOpen) {
+        if (selectedUrls.size() == 1 && !selectedUrls.first().isLocalFile() && dirModel) {
+            const QUrl &single = selectedUrls.first();
+            const QModelIndex idx = dirModel->indexForUrl(single);
+            if (idx.isValid() && dirModel->itemForIndex(idx).isDir() && LocalFilePolicy::canBrowseLocation(single)) {
+                setRoot(single);
+                return;
+            }
+        }
         for (const QUrl &url : selectedUrls) {
-            if (!LocalFilePolicy::isLocalFile(url)) {
+            if (!LocalFilePolicy::canUseKioFileOps(url)) {
                 emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(url, tr("Open")));
                 return;
             }
@@ -1368,14 +1453,20 @@ void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
     if (chosen == actCopyPath) {
         QStringList paths;
         for (const QUrl &url : selectedUrls)
-            paths.append(url.toLocalFile());
+            paths.append(url.isLocalFile() ? url.toLocalFile() : url.toDisplayString());
         QGuiApplication::clipboard()->setText(paths.join(QLatin1Char('\n')));
         return;
     }
     if (chosen == actCopyName) {
         QStringList names;
-        for (const QUrl &url : selectedUrls)
-            names.append(QFileInfo(url.toLocalFile()).fileName());
+        for (const QUrl &url : selectedUrls) {
+            if (url.isLocalFile()) {
+                names.append(QFileInfo(url.toLocalFile()).fileName());
+            } else {
+                const QString name = url.fileName();
+                names.append(name.isEmpty() ? url.toDisplayString() : name);
+            }
+        }
         QGuiApplication::clipboard()->setText(names.join(QLatin1Char('\n')));
         return;
     }
@@ -1525,16 +1616,19 @@ void Pane::showEmptySpaceContextMenu(const QPoint &pos, const QUrl &targetFolder
         // Add basic folder operations
         QAction *newFolderAction = menu.addAction(menuText.newFolder);
         newFolderAction->setShortcut(QKeySequence("Ctrl+Shift+N"));
+        newFolderAction->setEnabled(PaneContextMenuPolicy::emptySpaceCanCreateItems(context));
         connect(newFolderAction, &QAction::triggered, this, [this, pasteDestination]() {
             createNewFolderIn(pasteDestination);
         });
 
         QAction *newFileAction = menu.addAction(menuText.newFile);
+        newFileAction->setEnabled(PaneContextMenuPolicy::emptySpaceCanCreateFile(context));
         connect(newFileAction, &QAction::triggered, this, [this, pasteDestination]() {
             createNewFileIn(pasteDestination);
         });
 
         QAction *openTerminalAction = menu.addAction(menuText.openTerminal);
+        openTerminalAction->setEnabled(PaneContextMenuPolicy::emptySpaceCanOpenTerminal(context));
         connect(openTerminalAction, &QAction::triggered, this, [this, pasteDestination]() {
             openTerminalAt(pasteDestination);
         });
@@ -1557,7 +1651,8 @@ void Pane::showEmptySpaceContextMenu(const QPoint &pos, const QUrl &targetFolder
     viewMenu->addAction(menuText.iconsView, [this]() { setViewMode(Icons); });
     viewMenu->addAction(menuText.detailsView, [this]() { setViewMode(Details); });
     viewMenu->addAction(menuText.compactView, [this]() { setViewMode(Compact); });
-    viewMenu->addAction(menuText.millerView, [this]() { setViewMode(Miller); });
+    QAction *millerAction = viewMenu->addAction(menuText.millerView, [this]() { setViewMode(Miller); });
+    millerAction->setEnabled(currentRoot.isLocalFile());
 
     viewMenu->addSeparator();
     QAction *showHiddenAction = viewMenu->addAction(menuText.showHiddenFiles);
@@ -1607,7 +1702,7 @@ QList<QUrl> Pane::getSelectedUrls() const {
 void Pane::copySelected() {
     QList<QUrl> urls = getSelectedUrls();
     if (urls.isEmpty()) return;
-    if (!LocalFilePolicy::allLocalFiles(urls)) {
+    if (!LocalFilePolicy::allKioFileOpsSupported(urls)) {
         emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), tr("Copy")));
         return;
     }
@@ -1618,7 +1713,7 @@ void Pane::copySelected() {
 void Pane::cutSelected() {
     QList<QUrl> urls = getSelectedUrls();
     if (urls.isEmpty()) return;
-    if (!LocalFilePolicy::allLocalFiles(urls)) {
+    if (!LocalFilePolicy::allKioFileOpsSupported(urls)) {
         emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), tr("Move")));
         return;
     }
@@ -1638,11 +1733,11 @@ void Pane::pasteFilesToDestination(const QUrl &destination) {
 
     QList<QUrl> urls = mimeData->urls();
     if (urls.isEmpty()) return;
-    if (!LocalFilePolicy::isLocalFile(destination)) {
+    if (!LocalFilePolicy::canUseKioFileOps(destination)) {
         emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(destination, tr("Paste")));
         return;
     }
-    if (!LocalFilePolicy::allLocalFiles(urls)) {
+    if (!LocalFilePolicy::allKioFileOpsSupported(urls)) {
         emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), tr("Paste")));
         return;
     }
@@ -1679,11 +1774,11 @@ void Pane::pasteFilesToDestination(const QUrl &destination) {
 
 void Pane::handleDroppedFiles(const QList<QUrl> &urls, const QUrl &destination, bool copy) {
     if (urls.isEmpty()) return;
-    if (!LocalFilePolicy::isLocalFile(destination)) {
+    if (!LocalFilePolicy::canUseKioFileOps(destination)) {
         emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(destination, copy ? tr("Copy") : tr("Move")));
         return;
     }
-    if (!LocalFilePolicy::allLocalFiles(urls)) {
+    if (!LocalFilePolicy::allKioFileOpsSupported(urls)) {
         emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), copy ? tr("Copy") : tr("Move")));
         return;
     }
@@ -1765,8 +1860,8 @@ void Pane::openTerminalAt(const QUrl &targetFolder) {
 void Pane::deleteSelected() {
     const auto urls = selectedUrls();
     if (urls.isEmpty()) return;
-    if (!LocalFilePolicy::allLocalFiles(urls)) {
-        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), tr("Move to Trash")));
+    if (!LocalFilePolicy::allKioFileOpsSupported(urls)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), tr("Delete")));
         return;
     }
 
@@ -1774,7 +1869,7 @@ void Pane::deleteSelected() {
     const bool moveToTrashByDefault = settings.value("advanced/moveToTrash", true).toBool();
     const bool confirmDelete = settings.value("advanced/confirmDelete", true).toBool();
 
-    if (moveToTrashByDefault) {
+    if (moveToTrashByDefault && LocalFilePolicy::allLocalFiles(urls)) {
         if (confirmDelete && !confirmDeleteAction(this, urls, false)) return;
         refreshPaneAfterJob(
             this,
@@ -1791,7 +1886,7 @@ void Pane::deleteSelected() {
 void Pane::deleteSelectedPermanently() {
     const auto urls = selectedUrls();
     if (urls.isEmpty()) return;
-    if (!LocalFilePolicy::allLocalFiles(urls)) {
+    if (!LocalFilePolicy::allKioFileOpsSupported(urls)) {
         emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), tr("Delete")));
         return;
     }
@@ -1943,28 +2038,55 @@ void Pane::createNewFolder() {
 
 void Pane::createNewFolderIn(const QUrl &targetFolder) {
     QUrl destinationUrl = targetFolder;
-    if (!LocalFilePolicy::isLocalFile(destinationUrl)) {
+    if (!LocalFilePolicy::canUseKioFileOps(destinationUrl)) {
         destinationUrl = currentRoot;
     }
 
-    if (!LocalFilePolicy::isLocalFile(destinationUrl)) {
+    if (!LocalFilePolicy::canUseKioFileOps(destinationUrl)) {
         emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(targetFolder, tr("Create Folder")));
         return;
     }
 
-    const QString destinationPath = destinationUrl.toLocalFile();
+    QString folderName;
+    QUrl newFolderUrl;
+    if (LocalFilePolicy::isLocalFile(destinationUrl)) {
+        const QString destinationPath = destinationUrl.toLocalFile();
 
-    // Create a uniquely named new folder
-    QString baseName = "New Folder";
-    QString folderName = baseName;
-    int counter = 1;
-    
-    QDir currentDir(destinationPath);
-    while (currentDir.exists(folderName)) {
-        folderName = QString("%1 %2").arg(baseName).arg(counter++);
+        // Create a uniquely named new folder
+        QString baseName = "New Folder";
+        folderName = baseName;
+        int counter = 1;
+
+        QDir currentDir(destinationPath);
+        while (currentDir.exists(folderName)) {
+            folderName = QString("%1 %2").arg(baseName).arg(counter++);
+        }
+
+        newFolderUrl = QUrl::fromLocalFile(currentDir.filePath(folderName));
+    } else {
+        QString requestedName;
+        if (!DialogUtils::promptTextInput(
+                this,
+                tr("New Folder"),
+                tr("Folder name:"),
+                tr("New Folder"),
+                &requestedName)) {
+            return;
+        }
+        folderName = requestedName.trimmed();
+        if (!SafeFileCreator::isValidFileNameComponent(folderName)) {
+            QMessageBox::warning(this, tr("New Folder"),
+                tr("Please enter a single folder name without slashes or special path segments."));
+            return;
+        }
+        newFolderUrl = destinationUrl;
+        QString path = newFolderUrl.path();
+        if (!path.endsWith(QLatin1Char('/'))) {
+            path += QLatin1Char('/');
+        }
+        newFolderUrl.setPath(path + folderName);
     }
-    
-    QUrl newFolderUrl = QUrl::fromLocalFile(currentDir.filePath(folderName));
+
     auto *job = FileOpsService::mkdir(newFolderUrl, this);
     if (!job) return;
 
@@ -2197,6 +2319,11 @@ void Pane::updateStatus() {
                 QFileInfo fi(url.toLocalFile());
                 if (fi.isFile()) {
                     selectedSize += fi.size();
+                }
+            } else if (dirModel) {
+                const KFileItem item = dirModel->itemForIndex(proxy->mapToSource(idx));
+                if (!item.isNull() && !item.isDir() && item.size() > 0) {
+                    selectedSize += static_cast<qint64>(item.size());
                 }
             }
         }

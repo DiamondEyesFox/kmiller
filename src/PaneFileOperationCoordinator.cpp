@@ -100,8 +100,16 @@ QString PaneFileOperationCoordinator::deleteConfirmationMessage(const QList<QUrl
 
     const bool permanent = mode == DeleteMode::Permanent;
     if (urls.size() == 1) {
-        const QFileInfo fi(urls.first().toLocalFile());
-        const QString name = fi.fileName().isEmpty() ? urls.first().toString() : fi.fileName();
+        const QUrl &first = urls.first();
+        QString name;
+        if (first.isLocalFile()) {
+            name = QFileInfo(first.toLocalFile()).fileName();
+        } else {
+            name = first.fileName();
+        }
+        if (name.isEmpty()) {
+            name = first.toDisplayString();
+        }
         if (permanent) {
             return QString("Are you sure you want to PERMANENTLY delete \"%1\"?\n\nThis cannot be undone.").arg(name);
         }

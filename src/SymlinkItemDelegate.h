@@ -20,6 +20,7 @@ public:
     explicit SymlinkItemDelegate(LinkStateResolver resolver, QObject *parent = nullptr);
 
     static QString decoratedText(const QString &text, LinkState state, int column);
+    static bool isItalicForState(LinkState state, int column);
 
 protected:
     void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override;

@@ -272,6 +272,19 @@ if(KMILLER_ENABLE_TESTS)
   add_test(NAME kmiller_daily_driver_extras COMMAND ${CMAKE_COMMAND} -E env
     QT_QPA_PLATFORM=offscreen $<TARGET_FILE:kmiller_daily_driver_extras>)
   set_tests_properties(kmiller_daily_driver_extras PROPERTIES TIMEOUT 30)
+  add_executable(kmiller_remote_and_links
+    tests/remote_and_links/regression.cpp
+    src/LocalFilePolicy.cpp
+    src/LocalFilePolicy.h
+    src/PaneContextMenuPolicy.cpp
+    src/PaneContextMenuPolicy.h
+    src/SymlinkItemDelegate.cpp
+    src/SymlinkItemDelegate.h)
+  target_include_directories(kmiller_remote_and_links PRIVATE src)
+  target_link_libraries(kmiller_remote_and_links PRIVATE Qt6::Widgets)
+  add_test(NAME kmiller_remote_and_links COMMAND ${CMAKE_COMMAND} -E env
+    QT_QPA_PLATFORM=offscreen $<TARGET_FILE:kmiller_remote_and_links>)
+  set_tests_properties(kmiller_remote_and_links PROPERTIES TIMEOUT 30)
   foreach(_release 5.25.5 5.25.5-rc2 v5.25.5-rc2 5.25.5-8-ge4f2520-dirty)
     string(REGEX REPLACE "^v" "" _expected "${_release}")
     add_test(NAME "kmiller_version_${_release}" COMMAND ${CMAKE_COMMAND}

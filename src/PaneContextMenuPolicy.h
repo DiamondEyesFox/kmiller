@@ -14,10 +14,12 @@ public:
     struct SelectionContext {
         QList<QUrl> urls;
         QUrl firstUrl;
+        QUrl currentRootUrl;
         QString firstFileName;
         QString firstParentPath;
         bool multiSelect = false;
         bool firstIsLocal = false;
+        bool firstSupportsKioOps = false;
         bool firstIsDirectory = false;
         bool firstIsArchive = false;
         bool firstIsBrokenSymlink = false;
@@ -41,6 +43,8 @@ public:
 
     struct EmptySpaceContext {
         bool inTrash = false;
+        bool inLocalFolder = false;
+        bool supportsKioOps = false;
         bool canPaste = false;
         bool clipboardIsCut = false;
     };
@@ -81,6 +85,7 @@ public:
     static EmptySpaceMenuText emptySpaceMenuText(const EmptySpaceContext &context);
     static bool emptySpaceShowsTrashActions(const EmptySpaceContext &context);
     static bool emptySpaceCanCreateItems(const EmptySpaceContext &context);
+    static bool emptySpaceCanCreateFile(const EmptySpaceContext &context);
     static bool emptySpaceCanOpenTerminal(const EmptySpaceContext &context);
     static bool emptySpaceCanPaste(const EmptySpaceContext &context);
 };

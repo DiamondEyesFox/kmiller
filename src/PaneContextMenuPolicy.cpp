@@ -11,16 +11,19 @@ PaneContextMenuPolicy::SelectionContext PaneContextMenuPolicy::selectionContext(
     bool firstIsArchive) {
     SelectionContext context;
     context.urls = urls;
+    context.currentRootUrl = currentRoot;
     context.multiSelect = urls.size() > 1;
-    context.inTrash = currentRoot.scheme() == QLatin1String("trash");
+    context.inTrash = LocalFilePolicy::isTrashUrl(currentRoot);
     context.canPaste = canPaste;
     context.clipboardIsCut = clipboardIsCut;
 
     if (!urls.isEmpty()) {
         context.firstUrl = urls.first();
         context.firstIsLocal = LocalFilePolicy::isLocalFile(context.firstUrl);
+        context.firstSupportsKioOps = LocalFilePolicy::canUseKioFileOps(context.firstUrl);
         if (!context.firstIsLocal) {
-            context.firstFileName = context.firstUrl.toDisplayString();
+            const QString name = context.firstUrl.fileName();
+            context.firstFileName = name.isEmpty() ? context.firstUrl.toDisplayString() : name;
             context.firstParentPath.clear();
             context.firstIsDirectory = false;
             context.firstIsArchive = false;
@@ -70,7 +73,13 @@ QUrl PaneContextMenuPolicy::pasteDestination(const SelectionContext &context) {
     if (!context.multiSelect && context.firstIsDirectory) {
         return context.firstUrl;
     }
-    return QUrl::fromLocalFile(context.firstParentPath);
+    if (context.firstIsLocal && !context.firstParentPath.isEmpty()) {
+        return QUrl::fromLocalFile(context.firstParentPath);
+    }
+    if (context.currentRootUrl.isValid()) {
+        return context.currentRootUrl;
+    }
+    return context.firstUrl.adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash);
 }
 
 PaneContextMenuPolicy::ArchiveActionMode PaneContextMenuPolicy::archiveActionMode(const SelectionContext &context) {
@@ -92,11 +101,11 @@ bool PaneContextMenuPolicy::canCreateSymlink(const SelectionContext &context) {
 }
 
 bool PaneContextMenuPolicy::canRename(const SelectionContext &context) {
-    return !context.multiSelect && context.firstIsLocal;
+    return !context.multiSelect && !context.inTrash && context.firstSupportsKioOps;
 }
 
 bool PaneContextMenuPolicy::canCreateNewFolder(const SelectionContext &context) {
-    return !context.inTrash && context.firstIsLocal;
+    return !context.inTrash && context.firstSupportsKioOps;
 }
 
 bool PaneContextMenuPolicy::canOpenTerminal(const SelectionContext &context) {
@@ -108,8 +117,10 @@ PaneContextMenuPolicy::EmptySpaceContext PaneContextMenuPolicy::emptySpaceContex
     bool canPaste,
     bool clipboardIsCut) {
     EmptySpaceContext context;
-    context.inTrash = currentRoot.scheme() == QLatin1String("trash");
-    context.canPaste = !context.inTrash && canPaste;
+    context.inTrash = LocalFilePolicy::isTrashUrl(currentRoot);
+    context.inLocalFolder = LocalFilePolicy::isLocalFile(currentRoot);
+    context.supportsKioOps = LocalFilePolicy::canUseKioFileOps(currentRoot);
+    context.canPaste = !context.inTrash && context.supportsKioOps && canPaste;
     context.clipboardIsCut = context.canPaste && clipboardIsCut;
     return context;
 }
@@ -135,11 +146,15 @@ bool PaneContextMenuPolicy::emptySpaceShowsTrashActions(const EmptySpaceContext 
 }
 
 bool PaneContextMenuPolicy::emptySpaceCanCreateItems(const EmptySpaceContext &context) {
-    return !context.inTrash;
+    return !context.inTrash && context.supportsKioOps;
+}
+
+bool PaneContextMenuPolicy::emptySpaceCanCreateFile(const EmptySpaceContext &context) {
+    return !context.inTrash && context.inLocalFolder;
 }
 
 bool PaneContextMenuPolicy::emptySpaceCanOpenTerminal(const EmptySpaceContext &context) {
-    return !context.inTrash;
+    return !context.inTrash && context.inLocalFolder;
 }
 
 bool PaneContextMenuPolicy::emptySpaceCanPaste(const EmptySpaceContext &context) {
