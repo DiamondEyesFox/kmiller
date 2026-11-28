@@ -1,7 +1,11 @@
 #include "QuickLookDialog.h"
+#include "ArchiveService.h"
 #include "BoundedImageLoader.h"
-#include "PdfPaper.h"
+#include "BoundedPdfRenderer.h"
+#include "QuickLookHighlighter.h"
 #include "Pane.h"
+#include <QApplication>
+#include <QSettings>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -35,7 +39,6 @@
 #include <QMediaMetaData>
 #include <QAudioOutput>
 #include <QVideoWidget>
-#include <poppler-qt6.h>
 #include <algorithm>
 #include <cmath>
 #include <QScrollBar>
@@ -129,7 +132,7 @@ QuickLookDialog::QuickLookDialog(Pane *parentPane) : QDialog(parentPane), pane(p
     layout->addWidget(stack, 1);
 
     // Image view - no scroll, just centered label
-    auto *imageLabel = new QLabel;
+    imageLabel = new QLabel;
     imageLabel->setAlignment(Qt::AlignCenter);
     imageLabel->setStyleSheet("QLabel { background-color: #1f2127; }");
     stack->addWidget(imageLabel);  // 0
@@ -182,12 +185,9 @@ QuickLookDialog::QuickLookDialog(Pane *parentPane) : QDialog(parentPane), pane(p
     resetPdf();
 
     // Text view
-    auto *textEdit = new QTextEdit;
+    textEdit = new QTextEdit;
     textEdit->setReadOnly(true);
-    textEdit->setStyleSheet(
-        "QTextEdit { background-color: #1f2127; color: #e5e8ed; border: none; "
-        "font-family: monospace; font-size: 13px; padding: 10px; }"
-    );
+    m_highlighter = new QuickLookHighlighter(textEdit->document());
     stack->addWidget(textEdit);  // 2
 
     // Media view (audio/video)
@@ -223,7 +223,7 @@ QuickLookDialog::QuickLookDialog(Pane *parentPane) : QDialog(parentPane), pane(p
     );
     audioPanelLayout->addWidget(audioArtworkLabel, 0, Qt::AlignVCenter);
 
-    auto *audioMetaCard = new QWidget(audioPanel);
+    audioMetaCard = new QWidget(audioPanel);
     audioMetaCard->setObjectName("audioMetaCard");
     audioMetaCard->setMinimumWidth(0);
     audioMetaCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -368,7 +368,7 @@ QuickLookDialog::QuickLookDialog(Pane *parentPane) : QDialog(parentPane), pane(p
     );
     folderLayout->addWidget(folderIconLabel, 0, Qt::AlignVCenter);
 
-    auto *folderMetaCard = new QWidget(folderPage);
+    folderMetaCard = new QWidget(folderPage);
     folderMetaCard->setObjectName("folderMetaCard");
     folderMetaCard->setStyleSheet(
         "#folderMetaCard { background-color: #1f2229; border: 1px solid #393d47; border-radius: 12px; }"
@@ -560,6 +560,111 @@ QuickLookDialog::QuickLookDialog(Pane *parentPane) : QDialog(parentPane), pane(p
     connect(this, &QDialog::finished, this, [this](int) {
         stopMedia();
     });
+
+    applyTheme(QSettings().value(QStringLiteral("general/theme"), 1).toInt());
+}
+
+void QuickLookDialog::applyTheme(int theme) {
+    // Themes: 0=Default, 1=Dark, 2=Light, 3=Finder (light)
+    bool dark = true;
+    if (theme == 2 || theme == 3) {
+        dark = false;
+    } else if (theme == 0) {
+        dark = QApplication::palette().color(QPalette::Window).lightness() < 128;
+    }
+    m_isDarkTheme = dark;
+
+    if (dark) {
+        setStyleSheet("QuickLookDialog { background-color: #20242b; border: 1px solid #434956; border-radius: 12px; }");
+        filenameLabel->setStyleSheet(
+            "QLabel { color: #eef1f6; "
+            "background-color: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #303543, stop:1 #282d39); "
+            "padding: 7px 12px; font-size: 12px; font-weight: 600; "
+            "border-top-left-radius: 12px; border-top-right-radius: 12px; border-bottom: 1px solid #3f4655; }");
+        stack->setStyleSheet("QStackedWidget { background-color: #1f2127; }");
+        imageLabel->setStyleSheet("QLabel { background-color: #1f2127; }");
+        pdfLabel->setStyleSheet("QLabel { background-color: #1f2127; }");
+        pdfScroll->setStyleSheet("QScrollArea { background-color: #1f2127; border: none; }");
+        for (auto *button : {pdfPreviousButton, pdfNextButton}) {
+            button->setStyleSheet(
+                "QPushButton { background: #303642; color: #e7eaf0; border: 1px solid #505a6d; border-radius: 4px; padding: 4px 10px; }"
+                "QPushButton:hover { background: #3a4250; }"
+                "QPushButton:disabled { color: #757c88; }");
+        }
+        pdfPageCountLabel->setStyleSheet("QLabel { color: #c9ced7; font-size: 11px; }");
+        textEdit->setStyleSheet(
+            "QTextEdit { background-color: #1f2127; color: #e5e8ed; border: none; "
+            "font-family: monospace; font-size: 13px; padding: 10px; }");
+        unsupportedLabel->setStyleSheet(
+            "QLabel { color: #d2d7df; background-color: #242831; border: 1px solid #3b404a; "
+            "border-radius: 12px; padding: 22px; margin: 26px; font-size: 14px; }");
+        if (folderMetaCard) {
+            folderMetaCard->setStyleSheet(
+                "#folderMetaCard { background-color: #1f2229; border: 1px solid #393d47; border-radius: 12px; }");
+        }
+        if (folderIconLabel) {
+            folderIconLabel->setStyleSheet(
+                "QLabel { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #2a3038, stop:1 #20242b); "
+                "border: 1px solid #3a424e; border-radius: 16px; }");
+        }
+        if (folderNameLabel) folderNameLabel->setStyleSheet("QLabel { color: #f3f5f9; font-size: 24px; font-weight: 700; border: none; background: transparent; }");
+        if (folderInfoLabel) folderInfoLabel->setStyleSheet("QLabel { color: #cfd4dc; font-size: 14px; border: none; background: transparent; }");
+        if (folderPathLabel) folderPathLabel->setStyleSheet("QLabel { color: #a8b0bd; font-size: 12px; border: none; background: transparent; }");
+        if (audioMetaCard) {
+            audioMetaCard->setStyleSheet(
+                "#audioMetaCard { background-color: #1f2229; border: 1px solid #393d47; border-radius: 12px; }");
+        }
+        if (audioTitleLabel) audioTitleLabel->setStyleSheet("QLabel { color: #f3f5f9; font-size: 22px; font-weight: 700; }");
+        if (audioArtistLabel) audioArtistLabel->setStyleSheet("QLabel { color: #b6c7ff; font-size: 16px; font-weight: 600; }");
+        if (audioAlbumLabel) audioAlbumLabel->setStyleSheet("QLabel { color: #cfd4dc; font-size: 14px; }");
+    } else {
+        setStyleSheet("QuickLookDialog { background-color: #f4f5f7; border: 1px solid #c9ced8; border-radius: 12px; }");
+        filenameLabel->setStyleSheet(
+            "QLabel { color: #1b1f26; "
+            "background-color: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #f9fafb, stop:1 #eceef2); "
+            "padding: 7px 12px; font-size: 12px; font-weight: 600; "
+            "border-top-left-radius: 12px; border-top-right-radius: 12px; border-bottom: 1px solid #d5d9e2; }");
+        stack->setStyleSheet("QStackedWidget { background-color: #ffffff; }");
+        imageLabel->setStyleSheet("QLabel { background-color: #f6f7f9; }");
+        pdfLabel->setStyleSheet("QLabel { background-color: #eef0f4; }");
+        pdfScroll->setStyleSheet("QScrollArea { background-color: #eef0f4; border: none; }");
+        for (auto *button : {pdfPreviousButton, pdfNextButton}) {
+            button->setStyleSheet(
+                "QPushButton { background: #ffffff; color: #1f242c; border: 1px solid #c5cbd6; border-radius: 4px; padding: 4px 10px; }"
+                "QPushButton:hover { background: #edf1f7; }"
+                "QPushButton:disabled { color: #9aa2b1; }");
+        }
+        pdfPageCountLabel->setStyleSheet("QLabel { color: #464e5c; font-size: 11px; }");
+        textEdit->setStyleSheet(
+            "QTextEdit { background-color: #ffffff; color: #1e2229; border: none; "
+            "font-family: monospace; font-size: 13px; padding: 10px; }");
+        unsupportedLabel->setStyleSheet(
+            "QLabel { color: #2b303a; background-color: #f5f6f9; border: 1px solid #d4d9e2; "
+            "border-radius: 12px; padding: 22px; margin: 26px; font-size: 14px; }");
+        if (folderMetaCard) {
+            folderMetaCard->setStyleSheet(
+                "#folderMetaCard { background-color: #ffffff; border: 1px solid #d5dae3; border-radius: 12px; }");
+        }
+        if (folderIconLabel) {
+            folderIconLabel->setStyleSheet(
+                "QLabel { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #f7f8fa, stop:1 #eceff4); "
+                "border: 1px solid #d5dae3; border-radius: 16px; }");
+        }
+        if (folderNameLabel) folderNameLabel->setStyleSheet("QLabel { color: #1a1f27; font-size: 24px; font-weight: 700; border: none; background: transparent; }");
+        if (folderInfoLabel) folderInfoLabel->setStyleSheet("QLabel { color: #464f5e; font-size: 14px; border: none; background: transparent; }");
+        if (folderPathLabel) folderPathLabel->setStyleSheet("QLabel { color: #677080; font-size: 12px; border: none; background: transparent; }");
+        if (audioMetaCard) {
+            audioMetaCard->setStyleSheet(
+                "#audioMetaCard { background-color: #ffffff; border: 1px solid #d5dae3; border-radius: 12px; }");
+        }
+        if (audioTitleLabel) audioTitleLabel->setStyleSheet("QLabel { color: #1a1f27; font-size: 22px; font-weight: 700; }");
+        if (audioArtistLabel) audioArtistLabel->setStyleSheet("QLabel { color: #0b57d0; font-size: 16px; font-weight: 600; }");
+        if (audioAlbumLabel) audioAlbumLabel->setStyleSheet("QLabel { color: #464f5e; font-size: 14px; }");
+    }
+
+    if (m_highlighter) {
+        m_highlighter->configure(m_highlighter->language(), m_isDarkTheme);
+    }
 }
 
 void QuickLookDialog::showImage(const QString &path) {
@@ -599,9 +704,10 @@ void QuickLookDialog::resizeEvent(QResizeEvent *event) {
 }
 
 void QuickLookDialog::resetPdf() {
-    pdfDocument.reset();
+    ++m_pdfRequestId;
     pdfRenderedImage = QImage();
     pdfPageIndex = -1;
+    pdfPageCount = 0;
     pdfLabel->clear();
     pdfPageCountLabel->clear();
     pdfPreviousButton->setEnabled(false);
@@ -611,51 +717,48 @@ void QuickLookDialog::resetPdf() {
 }
 
 void QuickLookDialog::showPdf(const QString &path) {
-    pdfDocument = Poppler::Document::load(path);
-    if (!pdfDocument || pdfDocument->isLocked() || pdfDocument->numPages() <= 0) {
-        resetPdf();
-        showUnsupported(path, tr("Unreadable, empty or locked PDF"));
-        return;
-    }
-    pdfDocument->setRenderHint(Poppler::Document::Antialiasing);
-    pdfDocument->setRenderHint(Poppler::Document::TextAntialiasing);
+    resetPdf();
+    stack->setCurrentIndex(1);
+    pdfPageCountLabel->setText(tr("Loading PDF…"));
     renderPdfPage(0);
 }
 
 void QuickLookDialog::renderPdfPage(int index) {
-    if (!pdfDocument || index < 0 || index >= pdfDocument->numPages()) return;
-    // A page never outlives its document, including on the error/reset path.
-    QImage image;
-    {
-        std::unique_ptr<Poppler::Page> page(pdfDocument->page(index));
-        if (page) {
-            const QSizeF points = page->pageSizeF();
-            if (std::isfinite(points.width()) && std::isfinite(points.height()) &&
-                points.width() > 0 && points.height() > 0) {
-                // Preserve the existing 150 DPI preview for ordinary pages, but
-                // cap either edge at 2048 pixels (~16 MiB RGBA per page).
-                const double dpi = std::min(150.0, 2048.0 * 72.0 / std::max(points.width(), points.height()));
-                image = onWhitePdfPaper(page->renderToImage(dpi, dpi));
-            }
+    if (index < 0 || (pdfPageCount > 0 && index >= pdfPageCount)) return;
+    const QString path = currentFilePath;
+    if (path.isEmpty()) return;
+
+    const quint64 requestId = ++m_pdfRequestId;
+    auto *watcher = new QFutureWatcher<BoundedPdfRenderer::Result>(this);
+    connect(watcher, &QFutureWatcher<BoundedPdfRenderer::Result>::finished, this,
+            [this, watcher, requestId, path]() {
+        const BoundedPdfRenderer::Result result = watcher->result();
+        watcher->deleteLater();
+        if (requestId != m_pdfRequestId || path != currentFilePath) return;
+
+        if (!result.success()) {
+            resetPdf();
+            showUnsupported(path, result.error);
+            return;
         }
-    }
-    if (image.isNull()) {
-        resetPdf();
-        showUnsupported(currentFilePath, tr("Failed to render PDF page %1").arg(index + 1));
-        return;
-    }
-    pdfPageIndex = index;
-    pdfRenderedImage = image;
-    pdfPageCountLabel->setText(tr("Page %1 of %2").arg(index + 1).arg(pdfDocument->numPages()));
-    pdfPreviousButton->setEnabled(index > 0);
-    pdfNextButton->setEnabled(index + 1 < pdfDocument->numPages());
-    pdfPageUpShortcut->setEnabled(true);
-    pdfPageDownShortcut->setEnabled(true);
-    stack->setCurrentIndex(1);
-    updatePdfDisplay();
-    QTimer::singleShot(0, this, [this] { updatePdfDisplay(); });
-    pdfScroll->verticalScrollBar()->setValue(0);
-    pdfScroll->horizontalScrollBar()->setValue(0);
+
+        pdfPageCount = result.pageCount;
+        pdfPageIndex = result.pageIndex;
+        pdfRenderedImage = result.image;
+        pdfPageCountLabel->setText(tr("Page %1 of %2").arg(pdfPageIndex + 1).arg(pdfPageCount));
+        pdfPreviousButton->setEnabled(pdfPageIndex > 0);
+        pdfNextButton->setEnabled(pdfPageIndex + 1 < pdfPageCount);
+        pdfPageUpShortcut->setEnabled(true);
+        pdfPageDownShortcut->setEnabled(true);
+        stack->setCurrentIndex(1);
+        updatePdfDisplay();
+        QTimer::singleShot(0, this, [this] { updatePdfDisplay(); });
+        pdfScroll->verticalScrollBar()->setValue(0);
+        pdfScroll->horizontalScrollBar()->setValue(0);
+    });
+    watcher->setFuture(QtConcurrent::run([path, index]() {
+        return BoundedPdfRenderer::renderPage(path, index, 150.0, 2048.0);
+    }));
 }
 
 void QuickLookDialog::updatePdfDisplay() {
@@ -670,7 +773,7 @@ void QuickLookDialog::updatePdfDisplay() {
 }
 
 bool QuickLookDialog::showText(const QString &path) {
-    auto *te = qobject_cast<QTextEdit*>(stack->widget(2));
+    if (!textEdit) return false;
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
         return false;
@@ -687,9 +790,63 @@ bool QuickLookDialog::showText(const QString &path) {
             return false;
         }
     }
-    te->setPlainText(text);
+    if (m_highlighter) {
+        m_highlighter->configure(QuickLookHighlighter::languageForPath(path), m_isDarkTheme);
+    }
+    textEdit->setPlainText(text);
     stack->setCurrentIndex(2);
     return true;
+}
+
+void QuickLookDialog::showArchive(const QString &path) {
+    if (!textEdit) return;
+    if (m_highlighter) {
+        m_highlighter->configure(QuickLookHighlighter::Language::Plain, m_isDarkTheme);
+    }
+    textEdit->setPlainText(tr("Inspecting archive contents…"));
+    stack->setCurrentIndex(2);
+
+    const quint64 requestId = ++m_archiveRequestId;
+    auto *watcher = new QFutureWatcher<ArchiveService::PreviewResult>(this);
+    connect(watcher, &QFutureWatcher<ArchiveService::PreviewResult>::finished, this,
+            [this, watcher, requestId, path]() {
+        const ArchiveService::PreviewResult result = watcher->result();
+        watcher->deleteLater();
+        if (requestId != m_archiveRequestId || path != currentFilePath) return;
+
+        if (!result.success) {
+            showUnsupported(path, result.errorMessage);
+            return;
+        }
+
+        QStringList lines;
+        lines << QStringLiteral("Archive Contents — %1 (%2 items, %3 uncompressed)")
+                     .arg(QFileInfo(path).fileName())
+                     .arg(result.totalEntries)
+                     .arg(formatBytes(static_cast<qint64>(result.totalUncompressedBytes)));
+        lines << QString(64, QLatin1Char('-'));
+        if (result.entries.isEmpty()) {
+            lines << QStringLiteral("(Empty archive)");
+        } else {
+            for (const ArchiveService::PreviewEntry &entry : result.entries) {
+                const QString tag = entry.isDirectory
+                    ? QStringLiteral("[dir]     ")
+                    : formatBytes(static_cast<qint64>(entry.size)).rightJustified(10, QLatin1Char(' '));
+                lines << QStringLiteral("%1  %2").arg(tag, entry.path);
+            }
+            if (result.truncated) {
+                lines << QString();
+                lines << QStringLiteral("… showing first %1 of %2 entries")
+                             .arg(result.entries.size())
+                             .arg(result.totalEntries);
+            }
+        }
+        textEdit->setPlainText(lines.join(QLatin1Char('\n')));
+        stack->setCurrentIndex(2);
+    });
+    watcher->setFuture(QtConcurrent::run([path]() {
+        return ArchiveService::previewContents(path, 300);
+    }));
 }
 
 void QuickLookDialog::setAudioArtwork(const QImage &image) {
@@ -808,10 +965,7 @@ void QuickLookDialog::updateAudioMetadata() {
     if (audioAlbumLabel) audioAlbumLabel->setText(album);
     if (audioYearLabel) audioYearLabel->setText(year);
 
-    QImage artwork = md.value(QMediaMetaData::CoverArtImage).value<QImage>();
-    if (artwork.isNull()) {
-        artwork = md.value(QMediaMetaData::ThumbnailImage).value<QImage>();
-    }
+    const QImage artwork = md.value(QMediaMetaData::CoverArtImage).value<QImage>();
     if (!artwork.isNull()) {
         setAudioArtwork(artwork);
     }
@@ -960,6 +1114,8 @@ void QuickLookDialog::showFile(const QString &path) {
     filenameLabel->setText(fi.fileName().isEmpty() ? path : fi.fileName());
     stopMedia();
     ++m_directorySizeRequestId;
+    ++m_archiveRequestId;
+    ++m_imageRequestId;
 
     if (fi.isDir()) {
         showDirectory(path);
@@ -987,6 +1143,8 @@ void QuickLookDialog::showFile(const QString &path) {
         showMedia(path, true);
     } else if (isAudio) {
         showMedia(path, false);
+    } else if (ArchiveService::canExtractArchive(path)) {
+        showArchive(path);
     } else if (mime.startsWith("text/") || mime.contains("json") || mime.contains("xml") ||
                mime.contains("javascript") || mime.contains("x-shellscript")) {
         if (!showText(path)) {

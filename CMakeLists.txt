@@ -77,6 +77,10 @@ add_executable(kmiller
     src/SafeFileCreator.h
     src/BoundedImageLoader.cpp
     src/BoundedImageLoader.h
+    src/BoundedPdfRenderer.cpp
+    src/BoundedPdfRenderer.h
+    src/QuickLookHighlighter.cpp
+    src/QuickLookHighlighter.h
 )
 
 if(KMILLER_ENABLE_QA)
@@ -212,6 +216,19 @@ if(KMILLER_ENABLE_TESTS)
   add_test(NAME kmiller_miller_columns COMMAND ${CMAKE_COMMAND} -E env
     QT_QPA_PLATFORM=offscreen $<TARGET_FILE:kmiller_miller_columns>)
   set_tests_properties(kmiller_miller_columns PROPERTIES TIMEOUT 30)
+  add_executable(kmiller_quicklook_preview
+    tests/quicklook_preview/regression.cpp
+    src/BoundedPdfRenderer.cpp
+    src/BoundedPdfRenderer.h
+    src/QuickLookHighlighter.cpp
+    src/QuickLookHighlighter.h
+    src/ArchiveService.cpp
+    src/ArchiveService.h)
+  target_include_directories(kmiller_quicklook_preview PRIVATE src)
+  target_link_libraries(kmiller_quicklook_preview PRIVATE Qt6::Widgets Qt6::Concurrent KF6::Archive PkgConfig::PopplerQt6)
+  add_test(NAME kmiller_quicklook_preview COMMAND ${CMAKE_COMMAND} -E env
+    QT_QPA_PLATFORM=offscreen $<TARGET_FILE:kmiller_quicklook_preview>)
+  set_tests_properties(kmiller_quicklook_preview PROPERTIES TIMEOUT 30)
   foreach(_release 5.25.5 5.25.5-rc2 v5.25.5-rc2 5.25.5-8-ge4f2520-dirty)
     string(REGEX REPLACE "^v" "" _expected "${_release}")
     add_test(NAME "kmiller_version_${_release}" COMMAND ${CMAKE_COMMAND}

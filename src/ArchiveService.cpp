@@ -872,6 +872,75 @@ QStringList ArchiveService::listExtractionConflicts(const QUrl &archiveUrl,
     return relativePaths;
 }
 
+ArchiveService::PreviewResult ArchiveService::previewContents(const QString &archivePath, int maxEntries) {
+    PreviewResult result;
+    const ArchiveFormat format = archiveFormatForPath(archivePath);
+    std::unique_ptr<KArchive> archive = createArchiveHandler(archivePath, format);
+    if (!archive) {
+        result.errorMessage = QStringLiteral("Unsupported archive format.");
+        return result;
+    }
+    if (!archive->open(QIODevice::ReadOnly)) {
+        result.errorMessage = formatOpenError(archivePath, archive->errorString());
+        return result;
+    }
+
+    const KArchiveDirectory *root = archive->directory();
+    if (!root) {
+        result.errorMessage = QStringLiteral("Archive contains no readable root directory.");
+        return result;
+    }
+
+    const int safeLimit = std::clamp(maxEntries, 1, 2000);
+    constexpr quint64 kMaxScanEntries = 20000;
+    constexpr int kMaxPreviewDepth = 64;
+
+    std::function<void(const KArchiveDirectory *, const QString &, int)> walk =
+        [&](const KArchiveDirectory *dir, const QString &prefix, int depth) {
+            if (!dir || depth > kMaxPreviewDepth) {
+                result.truncated = true;
+                return;
+            }
+            QStringList names = dir->entries();
+            std::sort(names.begin(), names.end(), [](const QString &a, const QString &b) {
+                return a.compare(b, Qt::CaseInsensitive) < 0;
+            });
+            for (const QString &name : names) {
+                if (result.totalEntries >= kMaxScanEntries) {
+                    result.truncated = true;
+                    return;
+                }
+                const KArchiveEntry *entry = dir->entry(name);
+                if (!entry) continue;
+                const QString relPath = prefix.isEmpty() ? name : prefix + QLatin1Char('/') + name;
+                ++result.totalEntries;
+                if (entry->isDirectory()) {
+                    if (result.entries.size() < safeLimit) {
+                        result.entries.push_back({relPath + QLatin1Char('/'), 0, true});
+                    } else {
+                        result.truncated = true;
+                    }
+                    walk(static_cast<const KArchiveDirectory *>(entry), relPath, depth + 1);
+                } else {
+                    const auto *fileEntry = static_cast<const KArchiveFile *>(entry);
+                    const quint64 size = fileEntry->size() > 0 ? static_cast<quint64>(fileEntry->size()) : 0;
+                    if (size <= std::numeric_limits<quint64>::max() - result.totalUncompressedBytes) {
+                        result.totalUncompressedBytes += size;
+                    }
+                    if (result.entries.size() < safeLimit) {
+                        result.entries.push_back({relPath, size, false});
+                    } else {
+                        result.truncated = true;
+                    }
+                }
+            }
+        };
+
+    walk(root, QString(), 0);
+    result.success = true;
+    return result;
+}
+
 ArchiveService *ArchiveService::createArchive(const QList<QUrl> &urls, const QString &archivePath, QObject *parent) {
     auto *service = new ArchiveService(parent);
 

@@ -3,8 +3,6 @@
 #include <QImage>
 #include <QString>
 #include <QUrl>
-#include <memory>
-namespace Poppler { class Document; }
 class QStackedWidget;
 class QLabel;
 class QShortcut;
@@ -13,11 +11,13 @@ class QAudioOutput;
 class QImage;
 class QResizeEvent;
 class QScrollArea;
+class QTextEdit;
 class QWidget;
 class QVideoWidget;
 class QPushButton;
 class QSlider;
 class Pane;
+class QuickLookHighlighter;
 
 class QuickLookDialog : public QDialog {
     Q_OBJECT
@@ -25,6 +25,8 @@ public:
     explicit QuickLookDialog(Pane *parentPane = nullptr);
     ~QuickLookDialog() override;
     void showFile(const QString &path);
+    void applyTheme(int theme);
+    bool isDarkTheme() const { return m_isDarkTheme; }
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -42,6 +44,7 @@ private:
     void renderPdfPage(int index);
     void updatePdfDisplay();
     bool showText(const QString &path);
+    void showArchive(const QString &path);
     void showDirectory(const QString &path);
     void showMedia(const QString &path, bool isVideo);
     void stopMedia();
@@ -53,10 +56,13 @@ private:
     QString currentFilePath;
     QStackedWidget *stack = nullptr;
     QLabel *filenameLabel = nullptr;
+    QLabel *imageLabel = nullptr;
+    QTextEdit *textEdit = nullptr;
+    QuickLookHighlighter *m_highlighter = nullptr;
     QLabel *unsupportedLabel = nullptr;
-    std::unique_ptr<Poppler::Document> pdfDocument;
     QImage pdfRenderedImage;
     int pdfPageIndex = -1;
+    int pdfPageCount = 0;
     QLabel *pdfLabel = nullptr;
     QScrollArea *pdfScroll = nullptr;
     QLabel *pdfPageCountLabel = nullptr;
@@ -79,12 +85,14 @@ private:
     QStackedWidget *mediaContentStack = nullptr;
     QVideoWidget *videoWidget = nullptr;
     QWidget *audioPanel = nullptr;
+    QWidget *audioMetaCard = nullptr;
     QLabel *audioArtworkLabel = nullptr;
     QLabel *audioTitleLabel = nullptr;
     QLabel *audioArtistLabel = nullptr;
     QLabel *audioAlbumLabel = nullptr;
     QLabel *audioYearLabel = nullptr;
     QWidget *folderPage = nullptr;
+    QWidget *folderMetaCard = nullptr;
     QLabel *folderIconLabel = nullptr;
     QLabel *folderNameLabel = nullptr;
     QLabel *folderInfoLabel = nullptr;
@@ -99,6 +107,9 @@ private:
     QUrl activeMediaSource;
     bool activeMediaIsVideo = false;
     bool retriedVideoWithoutAudio = false;
+    bool m_isDarkTheme = true;
     quint64 m_directorySizeRequestId = 0;
     quint64 m_imageRequestId = 0;
+    quint64 m_pdfRequestId = 0;
+    quint64 m_archiveRequestId = 0;
 };

@@ -91,6 +91,7 @@ public:
     // Preview pane
     void setPreviewVisible(bool on);
     bool previewVisible() const { return m_previewVisible; }
+    void applyTheme(int theme);
     
     // Hidden files
     void setShowHiddenFiles(bool show);
@@ -217,6 +218,7 @@ private:
     bool m_showHiddenFiles = false;
     bool m_showFileExtensions = true;
     bool m_followSymlinks = false;
+    int m_theme = 1;
     quint64 m_previewImageRequestId = 0;
     
     PaneNavigationState m_navigationState;

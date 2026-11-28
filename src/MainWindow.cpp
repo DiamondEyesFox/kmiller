@@ -562,6 +562,7 @@ void MainWindow::applyPaneSettings(Pane *p) {
     p->setShowFileExtensions(settings.value("view/showFileExtensions", true).toBool());
     p->setMillerColumnWidth(settings.value("view/millerColumnWidth", 200).toInt());
     p->setFollowSymlinks(settings.value("advanced/followSymlinks", false).toBool());
+    p->applyTheme(currentTheme);
 }
 
 void MainWindow::loadSettings() {
@@ -839,6 +840,9 @@ void MainWindow::applyTheme(int theme) {
                 "}";
             setStyleSheet(styleSheet);
             break;
+    }
+    for (Pane *p : allPanes()) {
+        p->applyTheme(theme);
     }
 }
 

@@ -1,6 +1,7 @@
 #include "QuickLookQa.h"
 #include "QuickLookDialog.h"
 #include "PdfPaper.h"
+#include <KZip>
 
 #include <QApplication>
 #include <QDebug>
@@ -95,10 +96,14 @@ bool runQuickLookQa(const QString &fixturePath) {
         qCritical() << "Quick Look QA widget discovery failed";
         return false;
     }
-    auto show = [&](const QString &file) {
-        dialog.showFile(file);
+    auto flushAsync = [&] {
         QThreadPool::globalInstance()->waitForDone();
         QApplication::processEvents();
+        QApplication::processEvents();
+    };
+    auto show = [&](const QString &file) {
+        dialog.showFile(file);
+        flushAsync();
     };
     auto pdfReset = [&] {
         bool disabled = true;
@@ -148,21 +153,28 @@ bool runQuickLookQa(const QString &fixturePath) {
     // Navigation equality is checked at one stable viewport size.
     first = image->pixmap().toImage();
     sendKey(dialog, Qt::Key_PageUp);
+    flushAsync();
     check(count->text() == "Page 1 of 2", "PageUp lower bound");
     sendKey(dialog, Qt::Key_PageDown);
+    flushAsync();
     check(count->text() == "Page 2 of 2" && previous->isEnabled() && !next->isEnabled(), "PageDown advances and bounds buttons");
     check(image->pixmap().toImage() != first, "page two renders different pixels");
     sendKey(dialog, Qt::Key_PageDown);
+    flushAsync();
     check(count->text() == "Page 2 of 2", "PageDown upper bound");
     previous->click();
+    flushAsync();
     check(count->text() == "Page 1 of 2" && image->pixmap().toImage() == first, "previous button renders first page");
     next->click();
+    flushAsync();
     check(count->text() == "Page 2 of 2", "next button advances");
     sendKey(dialog, Qt::Key_PageUp);
+    flushAsync();
     check(count->text() == "Page 1 of 2", "PageUp returns to first page");
     if (scroll) {
         scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
         next->click();
+        flushAsync();
         check(scroll->verticalScrollBar()->value() == 0, "new PDF page resets scroll position");
     } else check(false, "PDF scroll widget exists");
     show(path("two.pdf"));
@@ -201,6 +213,32 @@ bool runQuickLookQa(const QString &fixturePath) {
           image->pixmap().width() <= 2048 && image->pixmap().height() <= 2048, "large PDF render cap and single-page bounds");
     show(path("two.pdf"));
     check(count->text() == "Page 1 of 2", "PDF recovers after invalid/different documents");
+
+    // Archive-contents peek in Quick Look (read-only, off-thread)
+    {
+        const QString zipFile = path("sample.zip");
+        KZip zip(zipFile);
+        check(zip.open(QIODevice::WriteOnly), "QA zip created");
+        zip.writeFile(QStringLiteral("nested/note.txt"), QByteArray("hello archive\n"));
+        zip.close();
+        show(zipFile);
+        auto *archiveText = qobject_cast<QTextEdit*>(stack->currentWidget());
+        check(stack->currentIndex() == 2 && archiveText
+              && archiveText->toPlainText().contains(QStringLiteral("nested/note.txt")),
+              "archive Quick Look peeks entries read-only");
+    }
+
+    // Theme switching on Quick Look (Light/Finder vs Dark)
+    dialog.applyTheme(2);
+    check(!dialog.isDarkTheme() && dialog.styleSheet().contains(QStringLiteral("#f4f5f7")),
+          "Quick Look switches to Light theme");
+    dialog.applyTheme(3);
+    check(!dialog.isDarkTheme(), "Quick Look matches Finder light theme");
+    dialog.applyTheme(1);
+    check(dialog.isDarkTheme() && dialog.styleSheet().contains(QStringLiteral("#20242b")),
+          "Quick Look restores Dark theme");
+
+    show(path("two.pdf"));
     sendKey(dialog, Qt::Key_Escape);
     check(!dialog.isVisible(), "Escape closes PDF Quick Look");
     show(path("text.txt"));

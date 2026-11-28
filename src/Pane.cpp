@@ -9,6 +9,7 @@
 #include "FileOpsService.h"
 #include "ArchiveService.h"
 #include "BoundedImageLoader.h"
+#include "BoundedPdfRenderer.h"
 #include "LocalFilePolicy.h"
 #include "OpenWithService.h"
 #include "PaneFileOperationCoordinator.h"
@@ -88,9 +89,6 @@
 #include <KIO/MkdirJob>
 #include <KUrlNavigator>
 #include <KIO/EmptyTrashJob>
-
-// External libraries
-#include <poppler-qt6.h>
 
 static bool isImageFile(const QString &path) {
     // Qt's PDF image plugin also reports a readable image format. Route
@@ -993,6 +991,13 @@ void Pane::quickLookSelected() {
 }
 
 
+void Pane::applyTheme(int theme) {
+    m_theme = theme;
+    if (ql) {
+        ql->applyTheme(theme);
+    }
+}
+
 void Pane::setPreviewVisible(bool on) {
     m_previewVisible = on;
     if (preview) preview->setVisible(on);
@@ -1098,36 +1103,73 @@ void Pane::updatePreviewForUrl(const QUrl &u) {
     }
 
     if (fi.suffix().compare("pdf", Qt::CaseInsensitive) == 0) {
-        std::unique_ptr<Poppler::Document> doc(Poppler::Document::load(path));
-        if (doc) {
-            doc->setRenderHint(Poppler::Document::Antialiasing);
-            doc->setRenderHint(Poppler::Document::TextAntialiasing);
-            std::unique_ptr<Poppler::Page> page(doc->page(0));
-            if (page) {
-                const QSizeF points = page->pageSizeF();
-                const double dpi = std::isfinite(points.width()) && std::isfinite(points.height())
-                    && points.width() > 0 && points.height() > 0
-                    ? std::min(120.0, 2048.0 * 72.0 / std::max(points.width(), points.height())) : 0.0;
-                QImage img = dpi > 0 ? onWhitePdfPaper(page->renderToImage(dpi, dpi)) : QImage();
-                if (!img.isNull()) {
-                    previewImage->setPixmap(QPixmap::fromImage(img).scaled(
-                        previewImage->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-                }
+        const quint64 requestId = m_previewImageRequestId;
+        const QSize targetSize = previewImage->size().isEmpty() ? QSize(360, 260) : previewImage->size();
+        auto *watcher = new QFutureWatcher<BoundedPdfRenderer::Result>(this);
+        connect(watcher, &QFutureWatcher<BoundedPdfRenderer::Result>::finished, this,
+                [this, watcher, requestId, path, targetSize]() {
+            const BoundedPdfRenderer::Result result = watcher->result();
+            watcher->deleteLater();
+            if (requestId != m_previewImageRequestId || !previewImage) return;
+            if (result.success()) {
+                const QSize fitSize = previewImage->size().isEmpty() ? targetSize : previewImage->size();
+                previewImage->setPixmap(QPixmap::fromImage(result.image).scaled(
+                    fitSize, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                previewText->setPlainText(QString("%1 — %2 %3")
+                                          .arg(QFileInfo(path).fileName())
+                                          .arg(result.pageCount)
+                                          .arg(result.pageCount == 1 ? tr("page") : tr("pages")));
+            } else {
+                QPixmap icon = getFileTypeIcon(QFileInfo(path), 128);
+                if (!icon.isNull()) previewImage->setPixmap(icon);
+                previewText->setPlainText(QFileInfo(path).fileName() + QStringLiteral("\n") + result.error);
             }
-            previewText->setPlainText(fi.fileName());
-            return;
-        }
+        });
+        watcher->setFuture(QtConcurrent::run([path]() {
+            return BoundedPdfRenderer::renderPage(path, 0, 120.0, 2048.0);
+        }));
+        previewText->setPlainText(QString("%1\nLoading PDF preview…").arg(fi.fileName()));
+        return;
     }
 
-    // Fallback - show file type icon
+    // Fallback - show file type icon plus text snippet or archive hint when applicable
     QPixmap fileIcon = getFileTypeIcon(fi, 128);
     if (!fileIcon.isNull()) {
         previewImage->setPixmap(fileIcon);
     }
-    
-    previewText->setPlainText(QString("%1 — %2 KB")
-                              .arg(fi.fileName())
-                              .arg((fi.size()+1023)/1024));
+
+    const QString header = QString("%1 — %2 KB")
+        .arg(fi.fileName())
+        .arg((fi.size() + 1023) / 1024);
+
+    if (isArchiveFile(path)) {
+        previewText->setPlainText(header + QStringLiteral("\nPress Space to inspect archive contents."));
+        return;
+    }
+
+    static const QMimeDatabase mimeDb;
+    const QString mimeName = mimeDb.mimeTypeForFile(path, QMimeDatabase::MatchContent).name();
+    const bool looksText = mimeName.startsWith(QLatin1String("text/"))
+        || mimeName.contains(QLatin1String("json"))
+        || mimeName.contains(QLatin1String("xml"))
+        || mimeName.contains(QLatin1String("javascript"))
+        || mimeName.contains(QLatin1String("x-shellscript"));
+    if (looksText && fi.size() > 0) {
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            const QByteArray sample = f.read(4096);
+            if (!sample.contains('\0')) {
+                QString snippet = QString::fromUtf8(sample);
+                if (fi.size() > sample.size()) {
+                    snippet += QStringLiteral("\n…");
+                }
+                previewText->setPlainText(header + QStringLiteral("\n\n") + snippet);
+                return;
+            }
+        }
+    }
+
+    previewText->setPlainText(header);
 }
 
 void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
@@ -1962,22 +2004,22 @@ void Pane::generateThumbnail(const QUrl &url) const {
         }));
         return;
     } else if (fi.suffix().compare("pdf", Qt::CaseInsensitive) == 0) {
-        std::unique_ptr<Poppler::Document> doc(Poppler::Document::load(path));
-        if (doc) {
-            doc->setRenderHint(Poppler::Document::Antialiasing);
-            doc->setRenderHint(Poppler::Document::TextAntialiasing);
-            std::unique_ptr<Poppler::Page> page(doc->page(0));
-            if (page) {
-                const QSizeF points = page->pageSizeF();
-                const double dpi = std::isfinite(points.width()) && std::isfinite(points.height())
-                    && points.width() > 0 && points.height() > 0
-                    ? std::min(96.0, 512.0 * 72.0 / std::max(points.width(), points.height())) : 0.0;
-                QImage img = dpi > 0 ? onWhitePdfPaper(page->renderToImage(dpi, dpi)) : QImage();
-                if (!img.isNull()) {
-                    thumbnail = QPixmap::fromImage(img).scaled(128, 128, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-                }
-            }
-        }
+        QPointer<const Pane> guarded(this);
+        auto *watcher = new QFutureWatcher<BoundedPdfRenderer::Result>(const_cast<Pane *>(this));
+        connect(watcher, &QFutureWatcher<BoundedPdfRenderer::Result>::finished, const_cast<Pane *>(this),
+                [guarded, watcher, thumbPath, url]() {
+            const BoundedPdfRenderer::Result result = watcher->result();
+            watcher->deleteLater();
+            if (!guarded || !result.success()) return;
+            const QPixmap pixmap = QPixmap::fromImage(result.image).scaled(
+                128, 128, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            pixmap.save(thumbPath, "PNG");
+            if (guarded->thumbs) guarded->thumbs->put(url, pixmap);
+        });
+        watcher->setFuture(QtConcurrent::run([path]() {
+            return BoundedPdfRenderer::renderPage(path, 0, 96.0, 512.0);
+        }));
+        return;
     }
     
     if (!thumbnail.isNull()) {
