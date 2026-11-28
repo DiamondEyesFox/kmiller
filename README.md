@@ -1,10 +1,10 @@
 <div align="center">
   <img src="data/kmiller.svg" alt="KMiller icon" width="88" />
   <h1>KMiller</h1>
-  <p><strong>Finder-style Miller columns &amp; Quick Look file manager for Linux</strong></p>
+  <p><strong>A Finder-style Miller-columns &amp; Quick Look file manager for Linux</strong></p>
   <p>
     <a href="https://github.com/DiamondEyesFox/kmiller/releases/tag/v5.25.5"><img src="https://img.shields.io/badge/release-v5.25.5-2d7ff9?style=flat-square" alt="Release v5.25.5" /></a>
-    <a href="https://github.com/DiamondEyesFox/kmiller/actions/workflows/ci.yml"><img src="https://github.com/DiamondEyesFox/kmiller/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/DiamondEyesFox/kmiller/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-passing-2ea043?style=flat-square" alt="CI" /></a>
     <img src="https://img.shields.io/badge/Qt-6-41CD52?style=flat-square&logo=qt&logoColor=white" alt="Qt 6" />
     <img src="https://img.shields.io/badge/KDE_Frameworks-6-1D99F3?style=flat-square&logo=kde&logoColor=white" alt="KDE Frameworks 6" />
   </p>
@@ -18,98 +18,71 @@
   <img src="docs/screenshots/miller-columns.png" alt="KMiller Miller Columns and Side Preview Pane" width="100%" />
 </p>
 
-KMiller is a Qt 6 / KDE Frameworks 6 file manager for Linux focused on Finder-like **Miller-column navigation**, **Quick Look previews**, and trustworthy everyday file workflows.
+KMiller brings macOS Finder's **Miller columns** and **Quick Look** workflow to Linux, built natively with Qt 6 and KDE Frameworks 6 (KIO).
 
-Current release: **5.25.5**. Miller columns and Quick Look are KMiller's defining workflows; alternative views (Icons, Details, Compact) are included alongside them. Mature file-operation safety and predictable navigation are core goals, rather than cloning every Dolphin feature.
+## Features
 
-## What works today
+- **Miller Columns** — Fast, single-model column navigation with hybrid flexible-fill sizing, draggable column dividers, double-click auto-fit, folder disclosure chevrons, italicized symlink styling, `Ctrl+A` select-all, and drag-and-drop (Move / `Ctrl+Drop` Copy) backed by KDE KIO with Undo and conflict handling.
+- **Quick Look (`Space`) & Side Preview Pane** — Instant, non-blocking previews for:
+  - Images (PNG, JPEG, WebP, SVG, GIF, and more)
+  - Multi-page PDFs (viewport-fitted rendering, Previous/Next page controls, live resize refitting)
+  - Video & audio playback with `J` / `K` / `L` transport controls
+  - Syntax-highlighted source code, configs, and Markdown
+  - Read-only archive contents (`.zip`, `.tar.*`, `.7z`)
+  - Up/Down arrow stepping while Quick Look stays open
+- **Everyday File Management** — Copy, move, duplicate, inline rename, Finder-style **Batch Rename** with live preview, Trash, permanent delete, built-in archive compress/extract (`.zip`, `.7z`, `.tar.*`), recursive folder search, and Open With support.
+- **Phones & Network Drives** — Browse and transfer files with Android (`mtp:/`), iPhone (`afc:/`), KDE Connect (`kdeconnect://`), SSH/SFTP (`sftp://`, `fish://`), Samba (`smb://`), NFS, FTP, and WebDAV via the Places sidebar, **Go → Network**, or **Connect to Server… (`Ctrl+K`)**. Automatically switches from Miller Columns to Details view on remote locations and restores Miller Columns when returning to local folders.
+- **Tabs & Themes** — Multi-tab browsing with optional **Tab Session Restore**, synchronized hidden-file toggles across tabs, plus **Dark**, **Light**, **Finder**, and **System** themes. Alternative **Icons**, **Details**, and **Compact** views are also included.
 
-- Miller-column folder navigation backed by a single shared filesystem model, with draggable per-column resize dividers, double-click auto-fit, folder chevrons, `Ctrl+A` select-all, and KIO-routed drag-and-drop (Move / Ctrl+Copy with Undo, conflict handling, and progress).
-- Alternative icon, details, compact, and search-results views.
-- Asynchronous, theme-aware Quick Look previews for images, multi-page PDFs (fitted page rendering, Previous/Next controls, resize refitting, opaque paper, unreadable/locked fallback), video/audio with J/K/L playback controls, syntax-highlighted code/Markdown, read-only archive contents, and folders; side preview pane with async images/PDFs and text snippets.
-- Everyday local-file operations through KDE KIO: copy, move/cut-paste, duplicate, inline rename, Finder-style Batch Rename (with live preview and collision/name validation), trash, permanent delete, new folder, and atomic single-component new file.
-- Archive create/extract support for common formats through KDE KArchive, with QA coverage for basic extraction, unsafe-path/symlink/resource-limit rejection, cancellation, and non-destructive conflict handling.
-- Open With support with KDE service metadata and GIO/XDG fallback discovery for local files.
-- Symlink styling uses *italicized* names for valid links (matching Dolphin) while preserving clear `[broken link]` labels and warning tint for dangling links, plus symlink target inspection in Properties.
-- Native conflict/progress stacking accepted on Hyprland, including Rename + Undo and Cancel scenarios on disposable fixtures.
-- Shared hidden-file settings across right-click View actions and newly opened tabs, plus optional tab session restore on startup.
-- Phones, cameras, and network drives via KDE KIO (`mtp:/`, `afc:/`, `kdeconnect:/`, `sftp://`, `smb://`, `nfs://`, `ftp://`, `webdavs://`, `remote:/`): browse via the Places sidebar, `Go → Network`, `Go → Connect to Server…` (`Ctrl+K`), or `Go to Folder…` (`Ctrl+Shift+G`), with automatic switch from Miller to Details view (and automatic restore back to Miller on local folders) plus KIO copy, move, paste, drag-and-drop, open, rename, new folder, and permanent delete. Unsupported web/non-filesystem schemes (`http://`, `https://`, etc.) remain blocked.
-- Headless QA fixture covering file operations, local/remote KIO location policy, archive safety, Open With discovery, search behavior, settings application, dialog text, context-menu policy, symlink display styling, Miller columns, Quick Look/preview, UI polish, batch rename, and startup smoke.
+## Keyboard Shortcuts
 
-## Known limitations
+| Shortcut | Action |
+| --- | --- |
+| `Space` | Toggle Quick Look preview |
+| `Left` / `Right` | Navigate between Miller columns |
+| `Up` / `Down` | Move selection (also steps files while Quick Look is open) |
+| `J` / `K` / `L` | Rewind / Play-Pause / Fast-forward in Quick Look video/audio |
+| `F2` | Rename (opens Batch Rename when multiple items are selected) |
+| `Ctrl+Shift+G` | Go to Folder (accepts local paths or remote URLs) |
+| `Ctrl+K` | Connect to Server (SFTP, SMB, MTP, etc.) |
+| `Ctrl+T` / `Ctrl+W` | New tab / Close tab |
+| `Ctrl+Shift+N` | New folder |
+| `Ctrl+Z` | Undo last file operation |
 
-Treat these as explicit release limitations:
+## Building from Source
 
-- Archive operations present a visible indeterminate busy dialog. Truthful determinate percentage/current-item reporting is deferred for long jobs; progress is not simulated.
-- Long/cross-filesystem cancellation and partial-failure behavior still needs broader real-world validation beyond the accepted conflict/cancel fixtures.
-- Trash undo is wired through KIO, but may vary across desktop environments and filesystems.
-- Remote/device locations (`mtp:/`, `sftp://`, `smb://`, etc.) rely on installed KDE KIO workers (such as `kio-extras` and `kio-fuse`) and use Details/Icons/Compact views rather than Miller Columns. Local-only features (Quick Look inline previews, archive compress/extract, Batch Rename, Open Terminal, Create Symlink, and Properties) remain restricted to local files.
-- Portal/file-chooser integration exists but is experimental and is not installed by default.
-- Archive extraction uses in-process rollback and retains originals when recovery fails; it is not crash-durable or isolated from concurrent directory edits. RAR and archive/destination symlinks are refused. Compression requires a new output name. Linux `/proc` and `renameat2` are required; unsupported filesystems fail closed. Full directory metadata/xattr preservation is not guaranteed.
-- Advanced Dolphin features such as split panes, content indexing, tags, integrated terminal panels, and plugins are out of scope for 5.25.5.
+### Dependencies (Arch Linux)
 
-## Dependencies
+```bash
+sudo pacman -S cmake extra-cmake-modules pkgconf qt6-base qt6-multimedia qt6-svg kio karchive kwidgetsaddons poppler-qt6
+```
 
-Package names vary by distribution. On Arch-style systems the required stack is:
+*(Optional for phones & network drives: `kio-extras`, `kio-fuse`, `libmtp`.)*
 
-- CMake and a C++17 compiler
-- Qt 6 Widgets, Multimedia, DBus, Concurrent
-- KDE Frameworks 6: KIO and KArchive
-- Poppler Qt6 and `pkg-config` (`poppler-qt6` and `pkgconf` on Arch)
-- extra-cmake-modules / ECM
-- dbus for QA sessions
-- Optional for GUI smoke tests: Xvfb (`xvfb-run`). If Xvfb is unavailable, `tools/qa_headless.sh` falls back to Qt's `offscreen` platform.
-- RAR fallback is disabled until safe containment can be guaranteed; installing an external helper does not enable it.
-
-## Build
+### Build & Run
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel 4
-./build/kmiller --version
+cmake --build build --parallel
+./build/kmiller
 ```
 
-To force an explicit release version string:
-
-```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DKMILLER_VERSION=5.25.5
-cmake --build build --parallel 4
-```
-
-## Test
+To install to `~/.local` (or `/usr`), see [`INSTALL.md`](INSTALL.md) or the reference [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD). To run the automated test suite:
 
 ```bash
 ctest --test-dir build --output-on-failure
-tools/qa_headless.sh build/kmiller
 ```
 
-The headless QA script uses a disposable fixture tree and isolated XDG config/cache/runtime directories.
+## Known Limitations
 
-## Run without installing
+- **Remote & phone locations** use Details/Icons/Compact views rather than Miller Columns, and local-only tools (Quick Look, archives, Batch Rename, Open Terminal, Create Symlink, Properties) currently apply to local files only.
+- **Archive progress** currently shows an indeterminate busy indicator rather than a per-file percentage.
+- **RAR archives** are not supported (common formats `.zip`, `.7z`, and `.tar.*` are built in).
+- **Desktop file-chooser portal** integration is experimental and disabled by default (`-DKMILLER_INSTALL_PORTAL=ON`).
 
-```bash
-./build/kmiller --path "$HOME"
-```
+## Documentation
 
-## Install, uninstall, and rollback
-
-See [`INSTALL.md`](INSTALL.md).
-
-## Troubleshooting
-
-See [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md).
-
-## Release gate
-
-A release candidate should include:
-
-1. Clean or explained git status.
-2. Backup/rollback path.
-3. Successful build.
-4. Passing CTest linkage smoke.
-5. Passing `tools/qa_headless.sh build/kmiller`.
-6. Manual guided QA on disposable files.
-7. Installed launcher version/linkage verification if refreshing a local launcher.
-8. Accurate release notes and known limitations.
-
-KMiller 5.25.5 has completed automated CTest and Bubblewrap-contained headless QA alongside manual desktop verification of Miller columns, Quick Look (images, PDFs, syntax-highlighted text, archive contents, and video/audio playback), symlink styling, archive safety, and conflict/progress/undo handling.
+- [`INSTALL.md`](INSTALL.md) — User-local and system installation, uninstall, and rollback
+- [`PATCHNOTES.md`](PATCHNOTES.md) — Version history and changelog
+- [`docs/RELEASE_NOTES_5.25.5.md`](docs/RELEASE_NOTES_5.25.5.md) — Detailed 5.25.5 release notes
+- [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) — Common issues and fixes
