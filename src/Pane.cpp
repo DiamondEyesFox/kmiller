@@ -8,6 +8,7 @@
 #include "PropertiesDialog.h"
 #include "FileOpsService.h"
 #include "ArchiveService.h"
+#include "BatchRenameDialog.h"
 #include "BoundedImageLoader.h"
 #include "BoundedPdfRenderer.h"
 #include "LocalFilePolicy.h"
@@ -1252,10 +1253,15 @@ void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
 
     menu.addSeparator();
 
-    // --- Rename (only for single selection) ---
+    // --- Rename (inline for single selection; batch dialog for multiple local items) ---
     QAction *actRename = menu.addAction("Rename");
     actRename->setShortcut(Qt::Key_F2);
     actRename->setEnabled(PaneContextMenuPolicy::canRename(context));
+
+    QAction *actBatchRename = nullptr;
+    if (multiSelect && LocalFilePolicy::allLocalFiles(selectedUrls)) {
+        actBatchRename = menu.addAction(tr("Batch Rename %1 Items…").arg(selectedUrls.size()));
+    }
 
     // --- Delete actions ---
     QAction *actTrash = menu.addAction(menuText.trash);
@@ -1388,6 +1394,10 @@ void Pane::showContextMenu(const QPoint &globalPos, const QList<QUrl> &urls)
     }
     if (chosen == actRename) {
         renameSelected();
+        return;
+    }
+    if (actBatchRename && chosen == actBatchRename) {
+        batchRenameSelected(selectedUrls);
         return;
     }
     if (chosen == actTrash) {
@@ -1810,6 +1820,12 @@ void Pane::moveToTrash() {
 }
 
 void Pane::renameSelected() {
+    const QList<QUrl> urls = selectedUrls();
+    if (urls.size() > 1 && LocalFilePolicy::allLocalFiles(urls)) {
+        batchRenameSelected(urls);
+        return;
+    }
+
     if (stack->currentWidget() == miller) {
         miller->renameSelected();
         return;
@@ -1822,6 +1838,70 @@ void Pane::renameSelected() {
     if (!current.isValid()) return;
 
     beginInlineRename(v, current);
+}
+
+void Pane::batchRenameSelected(const QList<QUrl> &urls) {
+    if (urls.size() < 2) return;
+    if (!LocalFilePolicy::allLocalFiles(urls)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), tr("Batch Rename")));
+        return;
+    }
+
+    BatchRenameDialog dialog(urls, this);
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    const BatchRenamePlanner::Plan plan = dialog.currentPlan();
+    if (!plan.canExecute()) return;
+
+    struct PendingRename {
+        QUrl src;
+        QUrl dst;
+    };
+    auto queue = std::make_shared<QList<PendingRename>>();
+    for (const auto &item : plan.items) {
+        if (item.changed && item.valid()) {
+            queue->push_back({item.sourceUrl, item.destinationUrl});
+        }
+    }
+    if (queue->isEmpty()) return;
+
+    const QList<QUrl> affectedParents = PaneFileOperationCoordinator::parentDirectoriesForUrls(urls);
+    auto succeeded = std::make_shared<int>(0);
+    auto failed = std::make_shared<int>(0);
+    auto index = std::make_shared<int>(0);
+
+    auto runNext = std::make_shared<std::function<void()>>();
+    QPointer<Pane> guardedPane(this);
+    *runNext = [guardedPane, queue, index, succeeded, failed, affectedParents, runNext]() {
+        if (!guardedPane) return;
+        if (*index >= queue->size()) {
+            for (const QUrl &parentUrl : affectedParents) {
+                guardedPane->refreshLocation(parentUrl);
+            }
+            const QString message = (*failed == 0)
+                ? tr("Batch renamed %1 item(s)").arg(*succeeded)
+                : tr("Batch rename finished: %1 succeeded, %2 failed").arg(*succeeded).arg(*failed);
+            emit guardedPane->statusChanged(0, 0, 0, message);
+            return;
+        }
+
+        const PendingRename step = queue->at((*index)++);
+        KJob *job = FileOpsService::rename(step.src, step.dst, guardedPane);
+        if (!job) {
+            ++(*failed);
+            (*runNext)();
+            return;
+        }
+        connect(job, &KJob::result, guardedPane, [succeeded, failed, runNext](KJob *finishedJob) {
+            if (finishedJob && finishedJob->error()) {
+                ++(*failed);
+            } else {
+                ++(*succeeded);
+            }
+            (*runNext)();
+        });
+    };
+    (*runNext)();
 }
 
 void Pane::beginInlineRename(QAbstractItemView *view, const QModelIndex &index) {

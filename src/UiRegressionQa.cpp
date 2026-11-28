@@ -590,5 +590,33 @@ bool runUiRegressionQa(const QString &fixturePath) {
         check(window->grab().save(QDir(evidenceDir).filePath("miller-workflow.png")), "Miller screenshot saved");
     }
     QApplication::clipboard()->clear();
+
+    // Tab session restore filter & startup restoration check on isolated settings.
+    {
+        const QStringList filtered = MainWindow::filterRestorableTabPaths({
+            base,
+            base + QStringLiteral("/alpha"),
+            base + QStringLiteral("/does-not-exist"),
+            QStringLiteral("relative/path")
+        });
+        check(filtered.size() == 2 && filtered.at(0) == QDir::cleanPath(base)
+              && filtered.at(1) == QDir::cleanPath(base + QStringLiteral("/alpha")),
+              "tab session filter retains existing local folders and prunes missing/relative entries");
+
+        settings.setValue(QStringLiteral("general/restoreTabs"), true);
+        settings.setValue(QStringLiteral("mainwindow/openTabs"), filtered);
+        settings.setValue(QStringLiteral("mainwindow/activeTabIndex"), 1);
+        settings.sync();
+
+        auto restored = std::make_unique<MainWindow>(QUrl::fromLocalFile(base), true);
+        check(restored->tabs->count() == 2 && restored->tabs->currentIndex() == 1
+              && restored->currentPane()->currentUrl() == QUrl::fromLocalFile(base + QStringLiteral("/alpha")),
+              "startup restores saved local tabs and active tab index");
+        const bool restoredSettled = settle(restored.get());
+        check(restoredSettled, "restored-tabs window settled cleanly");
+        if (restoredSettled) restored.reset();
+        else restored.release();
+    }
+
     return cleanup();
 }

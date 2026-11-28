@@ -21,6 +21,9 @@ class MainWindow : public QMainWindow {
 public:
     MainWindow(QWidget *parent=nullptr);
     explicit MainWindow(const QUrl &initialUrl, QWidget *parent=nullptr);
+    MainWindow(const QUrl &initialUrl, bool allowRestoreTabs, QWidget *parent=nullptr);
+
+    static QStringList filterRestorableTabPaths(const QStringList &savedPaths);
     
     // Public getters for current state (for SettingsDialog)
     bool isToolbarVisible() const { return actShowToolbar->isChecked(); }

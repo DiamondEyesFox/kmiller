@@ -78,6 +78,10 @@ void SettingsDialog::setupGeneralTab() {
     m_followSymlinks = new QCheckBox(tr("Follow symbolic links"));
     m_followSymlinks->setToolTip(tr("Navigate into directories that are symbolic links"));
     behaviorLayout->addWidget(m_followSymlinks);
+
+    m_restoreTabs = new QCheckBox(tr("Restore open tabs on startup"));
+    m_restoreTabs->setToolTip(tr("Reopen your previous local folder tabs when starting KMiller without a specific path"));
+    behaviorLayout->addWidget(m_restoreTabs);
     
     // Interface
     auto *interfaceGroup = new QGroupBox(tr("Interface"));
@@ -220,6 +224,8 @@ void SettingsDialog::loadSettings() {
         m_theme->setCurrentIndex(settings.value("general/theme", 1).toInt());  // Dark theme
     }
     
+    m_restoreTabs->setChecked(settings.value("general/restoreTabs", true).toBool());
+
     // View settings
     int iconSize = settings.value("view/iconSize", 64).toInt();
     m_iconSize->setValue(iconSize);
@@ -240,11 +246,12 @@ void SettingsDialog::saveSettings() {
     
     // General settings
     settings.setValue("general/showHiddenFiles", m_showHiddenFiles->isChecked());
+    settings.setValue("general/restoreTabs", m_restoreTabs->isChecked());
     settings.setValue("general/showToolbar", m_showToolbar->isChecked());
     settings.setValue("general/showPreviewPane", m_showPreviewPane->isChecked());
     settings.setValue("general/defaultView", m_defaultView->currentIndex());
     settings.setValue("general/theme", m_theme->currentIndex());
-    
+
     // View settings
     settings.setValue("view/iconSize", m_iconSize->value());
     settings.setValue("view/showThumbnails", m_showThumbnails->isChecked());
@@ -264,6 +271,7 @@ void SettingsDialog::saveSettings() {
 void SettingsDialog::resetToDefaults() {
     // General defaults (Finder-like)
     m_showHiddenFiles->setChecked(false);
+    m_restoreTabs->setChecked(true);
     m_showToolbar->setChecked(false);
     m_showPreviewPane->setChecked(true);  // Preview ON by default
     m_defaultView->setCurrentIndex(3);     // Miller Columns by default

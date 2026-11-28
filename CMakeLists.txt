@@ -81,6 +81,10 @@ add_executable(kmiller
     src/BoundedPdfRenderer.h
     src/QuickLookHighlighter.cpp
     src/QuickLookHighlighter.h
+    src/BatchRenamePlanner.cpp
+    src/BatchRenamePlanner.h
+    src/BatchRenameDialog.cpp
+    src/BatchRenameDialog.h
     data/kmiller.qrc
 )
 
@@ -255,6 +259,19 @@ if(KMILLER_ENABLE_TESTS)
   add_test(NAME kmiller_ui_polish COMMAND ${CMAKE_COMMAND} -E env
     QT_QPA_PLATFORM=offscreen $<TARGET_FILE:kmiller_ui_polish>)
   set_tests_properties(kmiller_ui_polish PROPERTIES TIMEOUT 30)
+  add_executable(kmiller_daily_driver_extras
+    tests/daily_driver_extras/regression.cpp
+    src/BatchRenamePlanner.cpp
+    src/BatchRenamePlanner.h
+    src/BatchRenameDialog.cpp
+    src/BatchRenameDialog.h
+    src/SafeFileCreator.cpp
+    src/SafeFileCreator.h)
+  target_include_directories(kmiller_daily_driver_extras PRIVATE src)
+  target_link_libraries(kmiller_daily_driver_extras PRIVATE Qt6::Widgets)
+  add_test(NAME kmiller_daily_driver_extras COMMAND ${CMAKE_COMMAND} -E env
+    QT_QPA_PLATFORM=offscreen $<TARGET_FILE:kmiller_daily_driver_extras>)
+  set_tests_properties(kmiller_daily_driver_extras PROPERTIES TIMEOUT 30)
   foreach(_release 5.25.5 5.25.5-rc2 v5.25.5-rc2 5.25.5-8-ge4f2520-dirty)
     string(REGEX REPLACE "^v" "" _expected "${_release}")
     add_test(NAME "kmiller_version_${_release}" COMMAND ${CMAKE_COMMAND}

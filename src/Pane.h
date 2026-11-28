@@ -172,6 +172,7 @@ private:
     void createNewFolderIn(const QUrl &targetFolder);
     void createNewFileIn(const QUrl &targetFolder);
     void beginInlineRename(QAbstractItemView *view, const QModelIndex &index);
+    void batchRenameSelected(const QList<QUrl> &urls);
     void pasteFilesToDestination(const QUrl &destination);
     void handleDroppedFiles(const QList<QUrl> &urls, const QUrl &destination, bool copy);
     bool isClipboardCutOperation() const;

@@ -1341,7 +1341,8 @@ int main(int argc, char *argv[]) {
     }
 #endif
 
-    MainWindow w(initialUrl);
+    const bool allowRestoreTabs = requestedPath.isEmpty();
+    MainWindow w(initialUrl, allowRestoreTabs);
     w.show();
     return app.exec();
 }

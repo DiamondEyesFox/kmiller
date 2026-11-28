@@ -31,6 +31,7 @@ private:
     
     // General settings
     QCheckBox *m_showHiddenFiles;
+    QCheckBox *m_restoreTabs = nullptr;
     QCheckBox *m_showPreviewPane;
     QCheckBox *m_showToolbar;
     QComboBox *m_defaultView;

@@ -37,9 +37,25 @@
 
 #include <KIO/FileUndoManager>
 
-MainWindow::MainWindow(QWidget *parent) : MainWindow(QUrl::fromLocalFile("/"), parent) {}
+MainWindow::MainWindow(QWidget *parent) : MainWindow(QUrl::fromLocalFile("/"), false, parent) {}
 
-MainWindow::MainWindow(const QUrl &initialUrl, QWidget *parent) : QMainWindow(parent) {
+MainWindow::MainWindow(const QUrl &initialUrl, QWidget *parent) : MainWindow(initialUrl, false, parent) {}
+
+QStringList MainWindow::filterRestorableTabPaths(const QStringList &savedPaths) {
+    QStringList valid;
+    valid.reserve(savedPaths.size());
+    for (const QString &raw : savedPaths) {
+        const QString clean = QDir::cleanPath(raw.trimmed());
+        if (clean.isEmpty() || !QDir::isAbsolutePath(clean)) continue;
+        const QFileInfo fi(clean);
+        if (fi.exists() && fi.isDir() && fi.isReadable()) {
+            valid.append(clean);
+        }
+    }
+    return valid;
+}
+
+MainWindow::MainWindow(const QUrl &initialUrl, bool allowRestoreTabs, QWidget *parent) : QMainWindow(parent) {
     resize(1500, 900);
     setWindowTitle(QString("KMiller %1").arg(KMILLER_VERSION_STR));
     splitter = new QSplitter(this);
@@ -194,7 +210,28 @@ MainWindow::MainWindow(const QUrl &initialUrl, QWidget *parent) : QMainWindow(pa
         saveSettings();
     });
     
-    addInitialTab(initialUrl.isValid() ? initialUrl : QUrl::fromLocalFile("/"));
+    const QUrl fallbackUrl = initialUrl.isValid() ? initialUrl : QUrl::fromLocalFile(QStringLiteral("/"));
+    bool restoredAnyTab = false;
+    if (allowRestoreTabs) {
+        QSettings settings;
+        if (settings.value(QStringLiteral("general/restoreTabs"), true).toBool()) {
+            const QStringList saved = filterRestorableTabPaths(
+                settings.value(QStringLiteral("mainwindow/openTabs")).toStringList());
+            for (const QString &dirPath : saved) {
+                addInitialTab(QUrl::fromLocalFile(dirPath));
+                restoredAnyTab = true;
+            }
+            if (restoredAnyTab) {
+                const int savedIndex = settings.value(QStringLiteral("mainwindow/activeTabIndex"), 0).toInt();
+                if (savedIndex >= 0 && savedIndex < tabs->count()) {
+                    tabs->setCurrentIndex(savedIndex);
+                }
+            }
+        }
+    }
+    if (!restoredAnyTab) {
+        addInitialTab(fallbackUrl);
+    }
 
     // Load saved settings
     loadSettings();
@@ -648,11 +685,26 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     // Persist window-driven settings one more time as a safety net.
     saveSettings();
 
-    // Save window geometry, state, and splitter sizes for next launch.
+    // Save window geometry, state, splitter sizes, and open local tabs for next launch.
     QSettings settings;
     settings.setValue("mainwindow/geometry", saveGeometry());
     settings.setValue("mainwindow/state", saveState());
     settings.setValue("mainwindow/splitterSizes", splitter->saveState());
+
+    QStringList openTabPaths;
+    for (Pane *pane : allPanes()) {
+        const QUrl url = pane->currentUrl();
+        if (url.isLocalFile()) {
+            const QString clean = QDir::cleanPath(url.toLocalFile());
+            if (!clean.isEmpty() && QFileInfo(clean).isDir()) {
+                openTabPaths.append(clean);
+            }
+        }
+    }
+    if (!openTabPaths.isEmpty()) {
+        settings.setValue(QStringLiteral("mainwindow/openTabs"), openTabPaths);
+        settings.setValue(QStringLiteral("mainwindow/activeTabIndex"), tabs->currentIndex());
+    }
 
     QMainWindow::closeEvent(event);
 }

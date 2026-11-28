@@ -6,18 +6,17 @@ Current status: **5.25.5-rc4 is the accepted local daily driver; public release 
 
 ## What works today
 
-- Miller-column folder navigation.
+- Miller-column folder navigation backed by a single shared filesystem model, with draggable per-column resize dividers, double-click auto-fit, folder chevrons, `Ctrl+A` select-all, and KIO-routed drag-and-drop (Move / Ctrl+Copy with Undo, conflict handling, and progress).
 - Alternative icon, details, compact, and search-results views.
-- Quick Look style previews for images, text, and PDFs.
-- Basic file operations through KDE KIO: copy, move/cut-paste, duplicate, rename, trash, permanent delete, new folder, and new file.
-- Archive create/extract support for common formats through KDE KArchive, with QA coverage for basic extraction, unsafe-path rejection, and replacement cleanup.
+- Asynchronous, theme-aware Quick Look previews for images, multi-page PDFs (fitted page rendering, Previous/Next controls, resize refitting, opaque paper, unreadable/locked fallback), syntax-highlighted code/Markdown, read-only archive contents, and folders; side preview pane with async images/PDFs and text snippets.
+- Everyday local-file operations through KDE KIO: copy, move/cut-paste, duplicate, inline rename, Finder-style Batch Rename (with live preview and collision/name validation), trash, permanent delete, new folder, and atomic single-component new file.
+- Archive create/extract support for common formats through KDE KArchive, with QA coverage for basic extraction, unsafe-path/symlink/resource-limit rejection, cancellation, and non-destructive conflict handling.
 - Open With support with KDE service metadata and GIO/XDG fallback discovery for local files.
-- Symlink labels in the main item views: `[link]` and `[broken link]`.
-- Multi-page PDF Quick Look with fitted page rendering, Previous/Next controls, resize refitting, page counts, and explicit unreadable/locked-document fallback.
+- Symlink labels (`[link]` and `[broken link]`) in main views plus symlink target inspection in Properties.
 - Native conflict/progress stacking accepted on Hyprland, including Rename + Undo and Cancel scenarios on disposable fixtures.
-- Shared hidden-file settings across right-click View actions and newly opened tabs.
+- Shared hidden-file settings across right-click View actions and newly opened tabs, plus optional tab session restore on startup.
 - Explicit local-files-only pre-release policy: local paths are supported; `trash:/` and internal `filenamesearch:/` views are allowed; other remote/non-local schemes are rejected with a status message instead of being a release claim.
-- Headless QA fixture covering file operations, local-file/unsupported-location policy, archive safety, Open With discovery, search behavior, settings application, dialog text, context-menu policy, symlink labels, and startup smoke.
+- Headless QA fixture covering file operations, local-file/unsupported-location policy, archive safety, Open With discovery, search behavior, settings application, dialog text, context-menu policy, symlink labels, Miller columns, Quick Look/preview, UI polish, batch rename, and startup smoke.
 
 ## Known limitations
 
@@ -30,7 +29,7 @@ Treat these as explicit release limitations:
 - Remote/network filesystem browsing and operations are intentionally not release claims for 5.25.5. Unsupported schemes such as `sftp://` and `ftp://` are blocked politely; use Dolphin/Thunar/KIO tools for remote locations.
 - Portal/file-chooser integration exists but is experimental and is not installed by default.
 - Archive extraction uses in-process rollback and retains originals when recovery fails; it is not crash-durable or isolated from concurrent directory edits. RAR and archive/destination symlinks are refused. Compression requires a new output name. Linux `/proc` and `renameat2` are required; unsupported filesystems fail closed. Full directory metadata/xattr preservation is not guaranteed.
-- Advanced Dolphin features such as split panes, content indexing, tags, batch rename, integrated terminal panels, plugins, and network-location management are out of scope for this release candidate.
+- Advanced Dolphin features such as split panes, content indexing, tags, integrated terminal panels, plugins, and network-location management are out of scope for this release candidate.
 
 ## Dependencies
 

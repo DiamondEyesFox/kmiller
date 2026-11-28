@@ -9,8 +9,11 @@
 void PaneSettingsApplier::applyShowHiddenFiles(KDirModel *dirModel, MillerView *miller, const QUrl &currentRoot, bool show) {
     if (dirModel) {
         if (auto *lister = dirModel->dirLister()) {
+            const bool changed = (lister->showHiddenFiles() != show);
             lister->setShowHiddenFiles(show);
-            lister->openUrl(currentRoot, KDirLister::OpenUrlFlags(KDirLister::Reload));
+            if (changed && currentRoot.isValid()) {
+                lister->openUrl(currentRoot, KDirLister::OpenUrlFlags(KDirLister::Reload));
+            }
         }
     }
     if (miller) {
