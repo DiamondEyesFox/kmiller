@@ -103,8 +103,21 @@ jobs:
             done
           fi
 
-          # Write custom AppRun wiring Qt/KF6 plugin and KIO worker paths cleanly
-          cat > AppDir/AppRun << 'EOF'
+          # Bundle Qt6 Wayland & offscreen platform plugins alongside XCB so the
+          # AppImage runs natively on Wayland desktops (Hyprland/Plasma/GNOME) as well as X11
+          QT_PLUGINS_DIR="$(find /usr/lib -path '*/qt6/plugins' -type d 2>/dev/null | head -n 1)"
+          if [ -n "$QT_PLUGINS_DIR" ] && [ -d "$QT_PLUGINS_DIR/platforms" ]; then
+            mkdir -p AppDir/usr/plugins/platforms
+            for plat in libqwayland-generic.so libqwayland-egl.so libqwayland.so libqoffscreen.so; do
+              if [ -f "$QT_PLUGINS_DIR/platforms/$plat" ]; then
+                cp -L "$QT_PLUGINS_DIR/platforms/$plat" AppDir/usr/plugins/platforms/
+              fi
+            done
+          fi
+
+          # Write custom AppRun OUTSIDE AppDir so linuxdeploy can copy it cleanly
+          mkdir -p tools-appimage
+          cat > tools-appimage/AppRun << 'EOF'
           #!/usr/bin/env bash
           set -euo pipefail
           HERE="$(dirname "$(readlink -f "${0}")")"
@@ -115,7 +128,7 @@ jobs:
           export KIO_ENABLE_WORKER_THREADS="${KIO_ENABLE_WORKER_THREADS:-0}"
           exec "$HERE/usr/bin/kmiller" "$@"
           EOF
-          chmod +x AppDir/AppRun
+          chmod +x tools-appimage/AppRun
 
       - name: Download linuxdeploy, Qt plugin, and appimagetool
         run: |
@@ -148,6 +161,9 @@ jobs:
           if [ -d AppDir/usr/plugins/kf6/kio ]; then
             DEPLOY_ARGS+=(--deploy-deps-only=AppDir/usr/plugins/kf6/kio)
           fi
+          if [ -d AppDir/usr/plugins/platforms ]; then
+            DEPLOY_ARGS+=(--deploy-deps-only=AppDir/usr/plugins/platforms)
+          fi
 
           PATH="$PWD/tools-appimage:$PATH" \
           ./tools-appimage/linuxdeploy-x86_64.AppImage \
@@ -155,7 +171,7 @@ jobs:
             --executable AppDir/usr/bin/kmiller \
             --desktop-file AppDir/usr/share/applications/kmiller.desktop \
             --icon-file AppDir/usr/share/icons/hicolor/128x128/apps/kmiller.png \
-            --custom-apprun AppDir/AppRun \
+            --custom-apprun tools-appimage/AppRun \
             "${DEPLOY_ARGS[@]}" \
             --plugin qt
 
