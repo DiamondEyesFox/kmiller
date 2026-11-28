@@ -4,6 +4,14 @@ KMiller is a Qt/KDE Frameworks file manager for Linux focused on Miller-column n
 
 Current release: **5.25.5**. KMiller brings Finder-like Miller columns and Quick Look to Linux. Those are its defining workflows; alternative views are secondary. Mature file-operation safety and predictable navigation are release requirements, not a claim to clone every Dolphin feature.
 
+## Screenshots
+
+### Miller Columns & Side Preview Pane
+![KMiller Miller Columns and Preview Pane](docs/screenshots/miller-columns.png)
+
+### Quick Look Preview
+![KMiller Quick Look Preview](docs/screenshots/quicklook.png)
+
 ## What works today
 
 - Miller-column folder navigation backed by a single shared filesystem model, with draggable per-column resize dividers, double-click auto-fit, folder chevrons, `Ctrl+A` select-all, and KIO-routed drag-and-drop (Move / Ctrl+Copy with Undo, conflict handling, and progress).
