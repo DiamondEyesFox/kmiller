@@ -42,6 +42,41 @@ constexpr int kAutoFitMaxWidth = 520;
 constexpr int kAutoFitScanCap = 500;
 constexpr int kChevronReservedWidth = 18;
 
+QString columnStyleSheet(bool darkTheme) {
+    const QString inactiveSelection = darkTheme
+        ? QStringLiteral("  background-color: #505050; color: palette(highlighted-text); ")
+        : QStringLiteral("  background-color: #dcdcdc; color: #111111; ");
+    return QStringLiteral(
+        "QListView { "
+        "  border: none; "
+        "}"
+        "QListView::item { "
+        "  padding: 2px 4px; "
+        "  border-radius: 4px; "
+        "  margin: 1px 2px; "
+        "}"
+        "QListView::item:selected { "
+        "  background-color: palette(highlight); "
+        "  color: palette(highlighted-text); "
+        "}"
+        "QListView::item:selected:!active { "
+        "%1"
+        "}"
+        "QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }"
+        "QScrollBar::handle:vertical { background: palette(shadow); min-height: 24px; border-radius: 3px; margin: 2px; }"
+        "QScrollBar::handle:vertical:hover { background: palette(mid); }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }"
+        "QScrollBar:horizontal { "
+        "  background-color: transparent; height: 12px; border-radius: 6px; "
+        "}"
+        "QScrollBar::handle:horizontal { "
+        "  background-color: palette(mid); border-radius: 6px; min-width: 20px; margin: 2px; "
+        "}"
+        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }")
+        .arg(inactiveSelection);
+}
+
 class MillerItemDelegate final : public SymlinkItemDelegate {
 public:
     using DirResolver = std::function<bool(const QModelIndex &)>;
@@ -658,36 +693,7 @@ void MillerView::addColumn(const QUrl &url) {
     view->setDefaultDropAction(Qt::MoveAction);
 
     // Minimal styling - let theme handle colors; divider line is painted by MillerColumnResizeHandle.
-    view->setStyleSheet(
-        "QListView { "
-        "  border: none; "
-        "}"
-        "QListView::item { "
-        "  padding: 2px 4px; "
-        "  border-radius: 4px; "
-        "  margin: 1px 2px; "
-        "}"
-        "QListView::item:selected { "
-        "  background-color: palette(highlight); "
-        "  color: palette(highlighted-text); "
-        "}"
-        "QListView::item:selected:!active { "
-        "  background-color: palette(mid); "
-        "  color: palette(text); "
-        "}"
-        "QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }"
-        "QScrollBar::handle:vertical { background: palette(shadow); min-height: 24px; border-radius: 3px; margin: 2px; }"
-        "QScrollBar::handle:vertical:hover { background: palette(mid); }"
-        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
-        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }"
-        "QScrollBar:horizontal { "
-        "  background-color: transparent; height: 12px; border-radius: 6px; "
-        "}"
-        "QScrollBar::handle:horizontal { "
-        "  background-color: palette(mid); border-radius: 6px; min-width: 20px; margin: 2px; "
-        "}"
-        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }"
-    );
+    view->setStyleSheet(columnStyleSheet(m_darkTheme));
 
     // Context menu
     view->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -1107,6 +1113,14 @@ void MillerView::setColumnWidth(int width) {
 
 void MillerView::setFollowSymlinks(bool follow) {
     m_followSymlinks = follow;
+}
+
+void MillerView::setDarkTheme(bool dark) {
+    m_darkTheme = dark;
+    const QString sheet = columnStyleSheet(m_darkTheme);
+    for (QListView *view : columns) {
+        view->setStyleSheet(sheet);
+    }
 }
 
 void MillerView::setSort(int column, Qt::SortOrder order) {

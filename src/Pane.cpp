@@ -1002,6 +1002,11 @@ void Pane::applyTheme(int theme) {
     if (ql) {
         ql->applyTheme(theme);
     }
+    if (miller) {
+        const bool dark = (theme == 1)
+            || (theme == 0 && palette().color(QPalette::Window).lightness() < 128);
+        miller->setDarkTheme(dark);
+    }
 }
 
 void Pane::setPreviewVisible(bool on) {

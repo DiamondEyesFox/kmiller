@@ -21,6 +21,7 @@ public:
     void setFollowSymlinks(bool follow);
     void setSort(int column, Qt::SortOrder order);
     void setColumnWidth(int width);
+    void setDarkTheme(bool dark);
     void focusLastColumn();
     QList<QUrl> getSelectedUrls() const;
     void renameSelected();
@@ -74,6 +75,7 @@ private:
     QUrl root;
     bool m_showHiddenFiles = false;
     bool m_followSymlinks = false;
+    bool m_darkTheme = true;
     int m_columnWidth = 200;
 
     // Type-to-select state
