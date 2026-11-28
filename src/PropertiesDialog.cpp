@@ -169,6 +169,17 @@ void PropertiesDialog::setupGeneralTab() {
     m_locationLabel = new QLabel;
     m_locationLabel->setWordWrap(true);
     layout->addWidget(m_locationLabel, row++, 1);
+
+    // Symlink target (shown only when inspecting a symbolic link)
+    m_symlinkTargetCaption = new QLabel(tr("Link Target:"));
+    m_symlinkTargetLabel = new QLabel;
+    m_symlinkTargetLabel->setObjectName(QStringLiteral("propertiesSymlinkTarget"));
+    m_symlinkTargetLabel->setWordWrap(true);
+    m_symlinkTargetLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_symlinkTargetCaption->hide();
+    m_symlinkTargetLabel->hide();
+    layout->addWidget(m_symlinkTargetCaption, row, 0);
+    layout->addWidget(m_symlinkTargetLabel, row++, 1);
     
     // Created
     layout->addWidget(new QLabel(tr("Created:")), row, 0);
@@ -253,7 +264,7 @@ void PropertiesDialog::loadFileInfo() {
     QString path = m_url.toLocalFile();
     QFileInfo info(path);
     
-    if (!info.exists()) {
+    if (!info.exists() && !info.isSymLink()) {
         QMessageBox::warning(this, tr("Error"), tr("File does not exist: %1").arg(path));
         return;
     }
@@ -300,6 +311,19 @@ void PropertiesDialog::loadFileInfo() {
     
     // Location
     m_locationLabel->setText(info.absolutePath());
+
+    // Symlink target
+    if (info.isSymLink()) {
+        const QString target = info.symLinkTarget();
+        const bool broken = !QFileInfo::exists(target);
+        m_symlinkTargetLabel->setText(
+            broken ? tr("%1 (broken link)").arg(target) : target);
+        m_symlinkTargetCaption->show();
+        m_symlinkTargetLabel->show();
+    } else {
+        m_symlinkTargetCaption->hide();
+        m_symlinkTargetLabel->hide();
+    }
     
     // Dates
     m_createdLabel->setText(info.birthTime().toString());
@@ -412,7 +436,6 @@ void PropertiesDialog::applyChanges() {
 
 bool PropertiesDialog::applyChangesImpl() {
     if (m_multipleFiles) {
-        // TODO: Handle bulk rename if needed
         return true;
     }
     

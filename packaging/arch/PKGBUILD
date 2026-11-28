@@ -1,0 +1,43 @@
+# Reference PKGBUILD template for Arch Linux.
+# Note: Set the final open-source license identifier before publishing to AUR.
+pkgname=kmiller
+pkgver=5.25.5
+pkgrel=1
+pkgdesc="Finder-inspired Miller-columns file manager with Quick Look for Linux"
+arch=('x86_64')
+url="https://github.com/DiamondEyesFox/kmiller"
+license=('LicenseRef-TBD')
+depends=(
+  'qt6-base'
+  'qt6-multimedia'
+  'kio'
+  'karchive'
+  'kwidgetsaddons'
+  'poppler-qt6'
+)
+makedepends=(
+  'cmake'
+  'extra-cmake-modules'
+  'pkgconf'
+)
+optdepends=(
+  'qt6-svg: scalable icon rendering'
+)
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cmake -B build -S "${pkgname}-${pkgver}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DKMILLER_VERSION="${pkgver}"
+  cmake --build build --parallel
+}
+
+check() {
+  ctest --test-dir build --output-on-failure
+}
+
+package() {
+  DESTDIR="${pkgdir}" cmake --install build
+}

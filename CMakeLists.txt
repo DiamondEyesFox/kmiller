@@ -81,6 +81,7 @@ add_executable(kmiller
     src/BoundedPdfRenderer.h
     src/QuickLookHighlighter.cpp
     src/QuickLookHighlighter.h
+    data/kmiller.qrc
 )
 
 if(KMILLER_ENABLE_QA)
@@ -124,6 +125,19 @@ set(KMILLER_DESKTOP_FILE "${CMAKE_CURRENT_BINARY_DIR}/kmiller.desktop")
 file(WRITE "${KMILLER_DESKTOP_FILE}" "[Desktop Entry]\nType=Application\nName=KMiller\nGenericName=File Manager\nComment=Miller-columns file manager with Quick Look\nExec=kmiller %U\nIcon=kmiller\nTerminal=false\nCategories=Qt;KDE;Utility;FileManager;\nMimeType=inode/directory;\n")
 install(FILES "${KMILLER_DESKTOP_FILE}"
         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+
+if(EXISTS ${CMAKE_SOURCE_DIR}/data/kmiller.svg)
+  install(FILES ${CMAKE_SOURCE_DIR}/data/kmiller.svg
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+endif()
+if(EXISTS ${CMAKE_SOURCE_DIR}/data/kmiller.png)
+  install(FILES ${CMAKE_SOURCE_DIR}/data/kmiller.png
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/128x128/apps)
+endif()
+if(EXISTS ${CMAKE_SOURCE_DIR}/data/io.github.diamondeyesfox.kmiller.metainfo.xml)
+  install(FILES ${CMAKE_SOURCE_DIR}/data/io.github.diamondeyesfox.kmiller.metainfo.xml
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
+endif()
 
 # Install release/support docs when present.
 foreach(_doc PATCHNOTES.md README.md INSTALL.md TROUBLESHOOTING.md)
@@ -229,6 +243,18 @@ if(KMILLER_ENABLE_TESTS)
   add_test(NAME kmiller_quicklook_preview COMMAND ${CMAKE_COMMAND} -E env
     QT_QPA_PLATFORM=offscreen $<TARGET_FILE:kmiller_quicklook_preview>)
   set_tests_properties(kmiller_quicklook_preview PROPERTIES TIMEOUT 30)
+  add_executable(kmiller_ui_polish
+    tests/ui_polish/regression.cpp
+    src/PropertiesDialog.cpp
+    src/PropertiesDialog.h
+    src/FileOpsService.cpp
+    src/FileOpsService.h
+    data/kmiller.qrc)
+  target_include_directories(kmiller_ui_polish PRIVATE src)
+  target_link_libraries(kmiller_ui_polish PRIVATE Qt6::Widgets Qt6::Concurrent KF6::KIOCore KF6::KIOWidgets KF6::WidgetsAddons)
+  add_test(NAME kmiller_ui_polish COMMAND ${CMAKE_COMMAND} -E env
+    QT_QPA_PLATFORM=offscreen $<TARGET_FILE:kmiller_ui_polish>)
+  set_tests_properties(kmiller_ui_polish PROPERTIES TIMEOUT 30)
   foreach(_release 5.25.5 5.25.5-rc2 v5.25.5-rc2 5.25.5-8-ge4f2520-dirty)
     string(REGEX REPLACE "^v" "" _expected "${_release}")
     add_test(NAME "kmiller_version_${_release}" COMMAND ${CMAKE_COMMAND}

@@ -1076,6 +1076,7 @@ int main(int argc, char *argv[]) {
     app.setApplicationName("KMiller");
     app.setOrganizationName("DiamondEyesFox");
     app.setApplicationVersion(KMILLER_VERSION_STR);
+    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("kmiller"), QIcon(QStringLiteral(":/icons/kmiller.png"))));
     app.setStyleSheet(DialogUtils::readableMessageBoxStyleSheet());
 
     QCommandLineParser parser;

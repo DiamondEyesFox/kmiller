@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/icons">
+    <file alias="kmiller.svg">kmiller.svg</file>
+    <file alias="kmiller.png">kmiller.png</file>
+  </qresource>
+</RCC>

@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QStorageInfo>
 #include <QTimer>
 #include <QUrl>
@@ -179,10 +180,10 @@ MainWindow::MainWindow(const QUrl &initialUrl, QWidget *parent) : QMainWindow(pa
     // Add zoom control to status bar (right side)
     statusBar()->addPermanentWidget(new QLabel("Zoom:"));
     globalZoomSlider = new QSlider(Qt::Horizontal);
+    globalZoomSlider->setObjectName(QStringLiteral("globalZoomSlider"));
     globalZoomSlider->setRange(32, 192);
     globalZoomSlider->setValue(64);
     globalZoomSlider->setFixedWidth(100);
-    globalZoomSlider->setStyleSheet("QSlider::groove:horizontal { height: 4px; background: #ddd; } QSlider::handle:horizontal { background: #666; width: 12px; margin: -4px 0; border-radius: 6px; }");
     statusBar()->addPermanentWidget(globalZoomSlider);
     
     // Connect zoom slider to current pane
@@ -352,15 +353,34 @@ void MainWindow::buildMenus() {
 
     auto help = menuBar()->addMenu("&Help");
     QAction *actNotes = help->addAction("Patch Notes…");
-    connect(actNotes, &QAction::triggered, this, []{
-        QString patchNotesPath = QCoreApplication::applicationDirPath() + "/../PATCHNOTES.md";
-        QFileInfo patchNotesFile(patchNotesPath);
-        if (!patchNotesFile.exists()) {
-            // Try alternative path in source directory
-            patchNotesPath = QDir::homePath() + "/Downloads/kmiller/PATCHNOTES.md";
+    connect(actNotes, &QAction::triggered, this, [this]{
+        const QString appDir = QCoreApplication::applicationDirPath();
+        QStringList candidates = {
+            appDir + QStringLiteral("/../share/doc/kmiller/PATCHNOTES.md"),
+            appDir + QStringLiteral("/../share/doc/KMiller/PATCHNOTES.md"),
+            appDir + QStringLiteral("/../PATCHNOTES.md"),
+            appDir + QStringLiteral("/PATCHNOTES.md"),
+        };
+        candidates.append(QStandardPaths::locateAll(
+            QStandardPaths::GenericDataLocation, QStringLiteral("doc/kmiller/PATCHNOTES.md")));
+        candidates.append(QStandardPaths::locateAll(
+            QStandardPaths::GenericDataLocation, QStringLiteral("doc/KMiller/PATCHNOTES.md")));
+
+        QString foundPath;
+        for (const QString &candidate : candidates) {
+            if (QFileInfo::exists(candidate)) {
+                foundPath = QFileInfo(candidate).canonicalFilePath();
+                break;
+            }
         }
-        QUrl u = QUrl::fromLocalFile(patchNotesPath);
-        QDesktopServices::openUrl(u);
+        if (foundPath.isEmpty()) {
+            QMessageBox::information(
+                this,
+                tr("Patch Notes"),
+                tr("PATCHNOTES.md was not found alongside this installation. Release notes are available in the KMiller repository."));
+            return;
+        }
+        QDesktopServices::openUrl(QUrl::fromLocalFile(foundPath));
     });
     help->addAction("About", this, &MainWindow::showAbout);
 }
@@ -519,7 +539,7 @@ void MainWindow::updateStatusBar(int totalFiles, int selectedFiles, qint64 selec
         text = QString("%1 items").arg(totalFiles);
     } else if (selectedFiles == 1) {
         if (selectedSize > 0) {
-            text = QString("\"%1 of %2\" selected, %3")
+            text = QString("%1 of %2 selected, %3")
                 .arg(selectedFiles).arg(totalFiles).arg(formatSize(selectedSize));
         } else {
             text = QString("%1 of %2 selected").arg(selectedFiles).arg(totalFiles);
@@ -691,31 +711,38 @@ void MainWindow::applyTheme(int theme) {
                 "KUrlNavigator QToolButton:pressed, KUrlNavigator QPushButton:pressed, KUrlNavigator QAbstractButton:pressed { background-color: #666666; }"
                 "KUrlNavigator QLineEdit { background-color: #3c3c3c; color: #ffffff; }"
                 "QScrollBar:vertical, QAbstractScrollArea QScrollBar:vertical { "
-                    "background-color: transparent; width: 12px; "
-                    "border-radius: 6px; "
+                    "background-color: #2b2b2b; width: 12px; border: none; margin: 0px; "
                 "}"
                 "QScrollBar::handle:vertical, QAbstractScrollArea QScrollBar::handle:vertical { "
-                    "background-color: #555555; border-radius: 6px; "
-                    "min-height: 20px; margin: 2px; "
+                    "background-color: #4a4a4a; border-radius: 5px; "
+                    "min-height: 24px; margin: 2px; "
                 "}"
-                "QScrollBar::handle:vertical:hover, QAbstractScrollArea QScrollBar::handle:vertical:hover { background-color: #707070; }"
+                "QScrollBar::handle:vertical:hover, QAbstractScrollArea QScrollBar::handle:vertical:hover { background-color: #636363; }"
                 "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, "
                 "QAbstractScrollArea QScrollBar::add-line:vertical, QAbstractScrollArea QScrollBar::sub-line:vertical { "
-                    "height: 0px; "
+                    "height: 0px; background: none; border: none; "
+                "}"
+                "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical, "
+                "QAbstractScrollArea QScrollBar::add-page:vertical, QAbstractScrollArea QScrollBar::sub-page:vertical { "
+                    "background-color: #2b2b2b; "
                 "}"
                 "QScrollBar:horizontal, QAbstractScrollArea QScrollBar:horizontal { "
-                    "background-color: transparent; height: 12px; "
-                    "border-radius: 6px; "
+                    "background-color: #2b2b2b; height: 12px; border: none; margin: 0px; "
                 "}"
                 "QScrollBar::handle:horizontal, QAbstractScrollArea QScrollBar::handle:horizontal { "
-                    "background-color: #555555; border-radius: 6px; "
-                    "min-width: 20px; margin: 2px; "
+                    "background-color: #4a4a4a; border-radius: 5px; "
+                    "min-width: 24px; margin: 2px; "
                 "}"
-                "QScrollBar::handle:horizontal:hover, QAbstractScrollArea QScrollBar::handle:horizontal:hover { background-color: #707070; }"
+                "QScrollBar::handle:horizontal:hover, QAbstractScrollArea QScrollBar::handle:horizontal:hover { background-color: #636363; }"
                 "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal, "
                 "QAbstractScrollArea QScrollBar::add-line:horizontal, QAbstractScrollArea QScrollBar::sub-line:horizontal { "
-                    "width: 0px; "
-                "}";
+                    "width: 0px; background: none; border: none; "
+                "}"
+                "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal, "
+                "QAbstractScrollArea QScrollBar::add-page:horizontal, QAbstractScrollArea QScrollBar::sub-page:horizontal { "
+                    "background-color: #2b2b2b; "
+                "}"
+                "QAbstractScrollArea::corner { background-color: #2b2b2b; }";
             setStyleSheet(styleSheet);
             break;
 
@@ -841,6 +868,19 @@ void MainWindow::applyTheme(int theme) {
             setStyleSheet(styleSheet);
             break;
     }
+    if (globalZoomSlider) {
+        if (theme == 1) {
+            globalZoomSlider->setStyleSheet(
+                "QSlider::groove:horizontal { height: 4px; background: #4f545e; border-radius: 2px; }"
+                "QSlider::handle:horizontal { background: #b8c0cc; width: 12px; margin: -4px 0; border-radius: 6px; }"
+                "QSlider::handle:horizontal:hover { background: #e2e6ed; }");
+        } else {
+            globalZoomSlider->setStyleSheet(
+                "QSlider::groove:horizontal { height: 4px; background: #cfd5df; border-radius: 2px; }"
+                "QSlider::handle:horizontal { background: #5a6372; width: 12px; margin: -4px 0; border-radius: 6px; }"
+                "QSlider::handle:horizontal:hover { background: #363d48; }");
+        }
+    }
     for (Pane *p : allPanes()) {
         p->applyTheme(theme);
     }
@@ -850,20 +890,18 @@ void MainWindow::showAbout() {
     QDialog dialog(this);
     dialog.setWindowTitle("About KMiller");
     dialog.setModal(true);
-    dialog.resize(500, 400);
+    dialog.resize(500, 420);
 
     auto *layout = new QVBoxLayout(&dialog);
 
     // Logo/Icon section
     auto *iconLabel = new QLabel();
-    QPixmap icon = QIcon::fromTheme("folder").pixmap(64, 64);
+    QIcon appIcon = QIcon::fromTheme(QStringLiteral("kmiller"), QIcon(QStringLiteral(":/icons/kmiller.png")));
+    QPixmap icon = appIcon.pixmap(72, 72);
     if (icon.isNull()) {
-        // Fallback text icon
-        iconLabel->setText("📁");
-        iconLabel->setStyleSheet("font-size: 48px;");
-    } else {
-        iconLabel->setPixmap(icon);
+        icon = QPixmap(QStringLiteral(":/icons/kmiller.png")).scaled(72, 72, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
+    iconLabel->setPixmap(icon);
     iconLabel->setAlignment(Qt::AlignCenter);
     layout->addWidget(iconLabel);
 
@@ -874,55 +912,42 @@ void MainWindow::showAbout() {
 
     // Description
     auto *descLabel = new QLabel(
-        "<p align='center'><b>Miller-columns file manager for Linux</b></p>"
-        "<p align='center'>A modern file manager with Miller columns, Quick Look style preview, "
-        "and actively hardened local-file workflows.</p>"
+        "<p align='center'><b>Finder-inspired Miller-columns file manager for Linux</b></p>"
+        "<p align='center'>Built for fast Miller-column browsing, instant Quick Look previews, "
+        "and safe everyday local-file workflows.</p>"
     );
     descLabel->setWordWrap(true);
     layout->addWidget(descLabel);
 
-    layout->addSpacing(20);
+    layout->addSpacing(12);
 
     // Features
     auto *featuresLabel = new QLabel(
         "<p><b>Key Features:</b></p>"
         "<ul>"
-        "<li>Miller column navigation with preview pane</li>"
-        "<li>Multiple view modes (Icons, Details, Compact, Miller)</li>"
-        "<li>Quick Look preview for images, text, and PDFs</li>"
-        "<li>Everyday local-file operations (copy, move, rename, trash, delete, duplicate)</li>"
-        "<li>Archive support with safety checks for common formats</li>"
-        "<li>Smart file type detection and icons</li>"
-        "<li>Customizable settings and preferences</li>"
-        "<li>Linux desktop integration</li>"
+        "<li>Miller columns with resizable dividers, double-click auto-fit, and folder chevrons</li>"
+        "<li>Asynchronous Quick Look for images, multi-page PDFs, syntax-highlighted code/Markdown, archives, and folders</li>"
+        "<li>Multiple view modes (Miller, Icons, Details, Compact, Search Results)</li>"
+        "<li>KIO-backed file operations (copy, move, rename, trash, delete, duplicate, Undo/Redo)</li>"
+        "<li>Safe archive creation, extraction, and read-only inspection</li>"
+        "<li>Theme-aware Dark, Light, Finder, and system-default styles</li>"
         "</ul>"
     );
     featuresLabel->setWordWrap(true);
     layout->addWidget(featuresLabel);
 
-    layout->addSpacing(20);
+    layout->addSpacing(12);
 
-    // Credits and info
+    // Credits and links
     auto *infoLabel = new QLabel(
         "<p align='center'><small>"
-        "Built for Linux with Qt6 and KDE Frameworks<br/>"
-        "Install: prefix-aware CMake install or user-local trial launcher<br/>"
-        "Portal integration: experimental / opt-in"
+        "Built with Qt 6 and KDE Frameworks 6<br/>"
+        "<a href='https://github.com/DiamondEyesFox/kmiller'>github.com/DiamondEyesFox/kmiller</a>"
         "</small></p>"
     );
+    infoLabel->setOpenExternalLinks(true);
     infoLabel->setWordWrap(true);
     layout->addWidget(infoLabel);
-
-    // Copyright
-    auto *copyrightLabel = new QLabel(
-        "<p align='center'><small>"
-        "🤖 Generated with <a href='https://claude.ai/code'>Claude Code</a><br/>"
-        "© 2025 KMiller File Manager"
-        "</small></p>"
-    );
-    copyrightLabel->setOpenExternalLinks(true);
-    copyrightLabel->setAlignment(Qt::AlignCenter);
-    layout->addWidget(copyrightLabel);
 
     // Close button
     auto *buttonBox = new QDialogButtonBox(QDialogButtonBox::Close);

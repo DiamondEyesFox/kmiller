@@ -45,6 +45,8 @@ private:
     QLabel *m_typeLabel;
     QLabel *m_sizeLabel;
     QLabel *m_locationLabel;
+    QLabel *m_symlinkTargetCaption = nullptr;
+    QLabel *m_symlinkTargetLabel = nullptr;
     QLabel *m_createdLabel;
     QLabel *m_modifiedLabel;
     QLabel *m_accessedLabel;

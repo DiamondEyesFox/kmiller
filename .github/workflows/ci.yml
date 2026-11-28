@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "next/**"]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install build and test dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            base-devel cmake git pkgconf \
+            extra-cmake-modules \
+            qt6-base qt6-multimedia qt6-svg \
+            kio karchive kwidgetsaddons \
+            poppler-qt6
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure and build Release
+        run: |
+          cmake -B build-release -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-release --parallel "$(nproc)"
+
+      - name: Run Release CTest
+        run: |
+          ctest --test-dir build-release --output-on-failure
+
+      - name: Configure and build QA target
+        run: |
+          cmake -B build-qa -DCMAKE_BUILD_TYPE=Release -DKMILLER_ENABLE_QA=ON
+          cmake --build build-qa --parallel "$(nproc)"
+
+      - name: Run QA CTest
+        run: |
+          ctest --test-dir build-qa --output-on-failure
+
+      - name: Verify staged install layout
+        run: |
+          DESTDIR="$PWD/stage-check" cmake --install build-release --prefix /usr
+          test -x "$PWD/stage-check/usr/bin/kmiller"
+          test -f "$PWD/stage-check/usr/share/applications/kmiller.desktop"
+          test -f "$PWD/stage-check/usr/share/icons/hicolor/scalable/apps/kmiller.svg"
+          test -f "$PWD/stage-check/usr/share/metainfo/io.github.diamondeyesfox.kmiller.metainfo.xml"

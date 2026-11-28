@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.diamondeyesfox.kmiller</id>
+  <name>KMiller</name>
+  <summary>Finder-inspired Miller-columns file manager with Quick Look for Linux</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <description>
+    <p>
+      KMiller is a Qt 6 and KDE Frameworks 6 file manager focused on Finder-style
+      Miller-column navigation, Quick Look previews, and safe everyday local-file
+      workflows.
+    </p>
+    <ul>
+      <li>Miller-column navigation with draggable column dividers, double-click auto-fit, and folder chevrons</li>
+      <li>Asynchronous Quick Look previews for images, multi-page PDFs, syntax-highlighted code/Markdown, archives, and folders</li>
+      <li>KIO-backed file operations with progress, conflict handling, and Undo/Redo</li>
+      <li>Icons, Details, Compact, and Search Results views with shared tab settings</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">kmiller.desktop</launchable>
+  <url type="homepage">https://github.com/DiamondEyesFox/kmiller</url>
+  <url type="bugtracker">https://github.com/DiamondEyesFox/kmiller/issues</url>
+  <categories>
+    <category>Qt</category>
+    <category>KDE</category>
+    <category>Utility</category>
+    <category>FileManager</category>
+  </categories>
+  <content_rating type="oars-1.1" />
+</component>
