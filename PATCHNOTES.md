@@ -1,23 +1,32 @@
 # KMiller File Manager - Release Notes
 
-## Version 5.25.5-rc4 (Unreleased Candidate)
-**Accepted local daily driver: October 2026; public release pending**
+## Version 5.25.5
+**Released: November 2026**
 
-### Daily-driver and presentation
-- Preserved permanent `/`-rooted Miller ancestry, expandable columns, horizontal strip scrolling, subdued unified scrollbars, and middle-ellipsized long names.
-- Fitted multi-page PDF Quick Look to the viewport and refit pages on resize while retaining navigation and unreadable-document handling.
-- Kept Search Results on the real-folder breadcrumb/view context and restored the prior folder/view when search clears.
-- Made valid and dangling symlinks visible as `[link]` and `[broken link]`.
-- Synchronized right-click hidden-file state with newly opened tabs.
+### Miller Columns
+- Rebuilt Miller view on a single shared `QFileSystemModel` instead of spawning one model per column, improving responsiveness and memory usage.
+- Added draggable per-column resize handles with double-click auto-fit, hybrid flexible-fill sizing (columns fill the window naturally and only pin when dragged), folder disclosure chevrons, `Ctrl+A` select-all, and live status-bar sync.
+- Routed Miller drag-and-drop through KDE KIO (`FileOpsService::move` / `Ctrl+Drop` copy) with self/descendant rejection, conflict handling, progress, and Undo support.
+- Preserved permanent `/`-rooted Miller ancestry, subtle inactive-column selection tint in Dark and Light/Finder themes, and clean dark scrollbars/zoom slider.
 
-### File-operation and archive trust
-- Accepted native conflict-over-progress stacking on Hyprland with disposable Rename + Undo and Cancel scenarios.
-- Preserved archive originals/recovery behavior and unsafe-path rejection.
-- Presented archive busy progress visibly above KMiller. RC4 uses an honest indeterminate indicator; determinate percentage/current-item reporting remains deferred.
+### Quick Look & Preview Pane
+- Moved PDF rendering off the UI thread (`BoundedPdfRenderer`) across Quick Look, the side preview pane, and thumbnails, with fitted multi-page viewport rendering, Previous/Next controls, resize refitting, opaque paper, and safe handling for unreadable/locked PDFs.
+- Added syntax highlighting (`QuickLookHighlighter`) for source code, scripts, JSON/YAML/TOML, and Markdown, plus read-only archive content previews (`.zip`, `.tar.*`, `.7z`).
+- Made Quick Look theme-aware (`Light`, `Finder`, `Dark`, `Default`) and added text snippet previews in the side preview pane.
+- Verified image, PDF, archive, and video/audio playback previews (including J/K/L playback controls and Up/Down file stepping).
 
-### Release engineering
-- Added prefix-aware private staging with frozen source, CTest, contained QA, linkage/version checks, portal exclusion, checksummed source/stage archives, exact uninstall testing, and private RC3→RC4→RC3 rollback verification.
-- RC4 is not committed, tagged, pushed, packaged for a distribution, or approved for public release yet.
+### Daily-Driver Features & UI Polish
+- Added **Phones & Network Drives** via KDE KIO (`mtp:/`, `afc:/`, `kdeconnect://`, `sftp://`, `smb://`, `fish://`, `nfs://`, `ftp://`, `webdavs://`, `remote:/`) with `Go → Network`, `Go → Connect to Server…` (`Ctrl+K`), URL support in `Go to Folder…` (`Ctrl+Shift+G`), remote `Go Up`, and automatic switch from Miller to Details view (with automatic Miller restore on return to local folders).
+- Added **Tab Session Restore** (with Preferences toggle) and Finder-style **Batch Rename** with live preview and collision/filename validation.
+- Switched valid symlinks to clean *italicized* names (matching Dolphin) while keeping dangling links clearly marked in *italics* with `[broken link]` and warning tint, plus symlink target inspection in Properties.
+- Added original scalable SVG and PNG app icons (`data/kmiller.svg`, `kmiller.png`), AppStream metadata, GitHub Actions CI, and a reference Arch `PKGBUILD`.
+- Synchronized right-click `Show Hidden Files` across all tabs and newly opened tabs, and kept Search Results on the real-folder breadcrumb/view context with automatic restore when search clears.
+
+### File-Operation, Archive & Build Safety
+- Hardened archive extraction with unsafe-path/symlink/resource-limit rejection, cancellation, and non-destructive rollback on conflict failures; atomic single-component New File creation via `SafeFileCreator`.
+- Accepted native conflict-over-progress dialog stacking on Hyprland with Rename + Undo and Cancel verification.
+- Switched Poppler linkage to the stable `libpoppler-qt6` wrapper (`PkgConfig::PopplerQt6`) so rolling Poppler core SONAME updates do not break installed binaries.
+- Made CMake install rules prefix-aware with opt-in experimental portal installation, compile-time QA separation (`KMILLER_ENABLE_QA=OFF` by default), and comprehensive CTest + Bubblewrap-contained headless QA suites.
 
 ## Version 5.25.4
 **Released: April 2026**

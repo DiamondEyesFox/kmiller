@@ -12,9 +12,9 @@
     </p>
     <ul>
       <li>Miller-column navigation with draggable column dividers, double-click auto-fit, and folder chevrons</li>
-      <li>Asynchronous Quick Look previews for images, multi-page PDFs, syntax-highlighted code/Markdown, archives, and folders</li>
-      <li>KIO-backed file operations with progress, conflict handling, and Undo/Redo</li>
-      <li>Icons, Details, Compact, and Search Results views with shared tab settings</li>
+      <li>Asynchronous Quick Look previews for images, multi-page PDFs, video/audio, syntax-highlighted code/Markdown, archives, and folders</li>
+      <li>KIO-backed local, phone, and network file operations with progress, conflict handling, and Undo/Redo</li>
+      <li>Tab session restore, Finder-style batch rename, and Icons, Details, Compact, and Search Results views</li>
     </ul>
   </description>
   <launchable type="desktop-id">kmiller.desktop</launchable>
@@ -26,5 +26,8 @@
     <category>Utility</category>
     <category>FileManager</category>
   </categories>
+  <releases>
+    <release version="5.25.5" date="2026-11-27" />
+  </releases>
   <content_rating type="oars-1.1" />
 </component>
