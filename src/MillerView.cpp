@@ -1,25 +1,350 @@
 #include "MillerView.h"
 #include "FileOpsService.h"
+#include "LocalFilePolicy.h"
 #include "SymlinkItemDelegate.h"
+
+#include <algorithm>
+#include <functional>
 #include <memory>
-#include <QFileSystemModel>
-#include <QFileInfo>
-#include <QHBoxLayout>
-#include <QKeyEvent>
-#include <QMouseEvent>
-#include <QPointer>
+
 #include <QAbstractItemDelegate>
+#include <QApplication>
+#include <QDir>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
+#include <QFileInfo>
+#include <QFileSystemModel>
+#include <QFontMetrics>
+#include <QHBoxLayout>
+#include <QHelpEvent>
+#include <QKeyEvent>
 #include <QLineEdit>
-#include <QTimer>
 #include <QListView>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPen>
+#include <QPointer>
 #include <QScrollArea>
 #include <QScrollBar>
-#include <QHelpEvent>
+#include <QStyle>
+#include <QTimer>
 #include <QToolTip>
 
+namespace {
+
+constexpr int kMinColumnWidth = 120;
+constexpr int kMaxColumnWidth = 800;
+constexpr int kAutoFitMinWidth = 140;
+constexpr int kAutoFitMaxWidth = 520;
+constexpr int kAutoFitScanCap = 500;
+constexpr int kChevronReservedWidth = 18;
+
+class MillerItemDelegate final : public SymlinkItemDelegate {
+public:
+    using DirResolver = std::function<bool(const QModelIndex &)>;
+
+    MillerItemDelegate(LinkStateResolver linkResolver, DirResolver dirResolver, QObject *parent = nullptr)
+        : SymlinkItemDelegate(std::move(linkResolver), parent),
+          m_dirResolver(std::move(dirResolver)) {}
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        QSize hint = SymlinkItemDelegate::sizeHint(option, index);
+        if (index.column() == 0 && m_dirResolver && m_dirResolver(index)) {
+            hint.setWidth(hint.width() + kChevronReservedWidth);
+        }
+        return hint;
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        const bool isDir = index.column() == 0 && m_dirResolver && m_dirResolver(index);
+        if (!isDir) {
+            SymlinkItemDelegate::paint(painter, option, index);
+            return;
+        }
+
+        QStyleOptionViewItem opt(option);
+        initStyleOption(&opt, index);
+
+        const QWidget *widget = opt.widget;
+        QStyle *style = widget ? widget->style() : QApplication::style();
+
+        // Reserve space on the right so elided folder names never collide with the chevron.
+        const int iconExtent = (opt.features & QStyleOptionViewItem::HasDecoration)
+            ? (opt.decorationSize.width() + 10)
+            : 0;
+        const int availableTextWidth = std::max(24, opt.rect.width() - iconExtent - kChevronReservedWidth - 10);
+        opt.text = opt.fontMetrics.elidedText(opt.text, Qt::ElideMiddle, availableTextWidth);
+
+        style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, widget);
+
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        QColor chevronColor = (opt.state & QStyle::State_Selected)
+            ? opt.palette.color(QPalette::HighlightedText)
+            : opt.palette.color(QPalette::Text);
+        if (!(opt.state & QStyle::State_Selected)) {
+            chevronColor.setAlpha(145);
+        }
+        painter->setPen(QPen(chevronColor, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        const qreal cx = opt.rect.right() - 9.0;
+        const qreal cy = opt.rect.center().y() + 0.5;
+        painter->drawLine(QPointF(cx - 2.5, cy - 3.5), QPointF(cx + 1.5, cy));
+        painter->drawLine(QPointF(cx + 1.5, cy), QPointF(cx - 2.5, cy + 3.5));
+        painter->restore();
+    }
+
+private:
+    DirResolver m_dirResolver;
+};
+
+class MillerColumnListView final : public QListView {
+public:
+    using FollowSymlinksFn = std::function<bool()>;
+    using DropHandler = std::function<void(const QList<QUrl> &, const QUrl &, bool)>;
+
+    MillerColumnListView(QString columnPath,
+                         FollowSymlinksFn followSymlinksFn,
+                         DropHandler dropHandler,
+                         QWidget *parent = nullptr)
+        : QListView(parent),
+          m_columnPath(std::move(columnPath)),
+          m_followSymlinksFn(std::move(followSymlinksFn)),
+          m_dropHandler(std::move(dropHandler)) {}
+
+protected:
+    void dragEnterEvent(QDragEnterEvent *event) override {
+        handleDrag(event);
+    }
+
+    void dragMoveEvent(QDragMoveEvent *event) override {
+        handleDrag(event);
+    }
+
+    void dragLeaveEvent(QDragLeaveEvent *event) override {
+        clearDropHover();
+        QListView::dragLeaveEvent(event);
+    }
+
+    void dropEvent(QDropEvent *event) override {
+        clearDropHover();
+        if (!event || !event->mimeData() || !event->mimeData()->hasUrls()) {
+            if (event) event->ignore();
+            return;
+        }
+        const QList<QUrl> urls = event->mimeData()->urls();
+        const bool copy = event->modifiers().testFlag(Qt::ControlModifier);
+        const QModelIndex hovered = indexAt(event->position().toPoint());
+        const QString hoveredPath = hoveredFilePath(hovered);
+        const bool followSymlinks = m_followSymlinksFn ? m_followSymlinksFn() : false;
+
+        QUrl destination;
+        if (!MillerView::resolveDropTarget(urls, m_columnPath, hoveredPath, copy, followSymlinks, &destination)) {
+            event->ignore();
+            return;
+        }
+
+        event->setDropAction(copy ? Qt::CopyAction : Qt::MoveAction);
+        event->accept();
+        if (m_dropHandler) {
+            m_dropHandler(urls, destination, copy);
+        }
+    }
+
+    void paintEvent(QPaintEvent *event) override {
+        QListView::paintEvent(event);
+        if (!m_dropActive) {
+            return;
+        }
+        QPainter painter(viewport());
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        QColor highlight = palette().color(QPalette::Highlight);
+        painter.setPen(QPen(highlight, 2));
+        if (m_dropTargetIndex.isValid()) {
+            const QRect targetRect = visualRect(m_dropTargetIndex).adjusted(1, 1, -1, -1);
+            if (targetRect.isValid()) {
+                painter.drawRoundedRect(targetRect, 4, 4);
+                return;
+            }
+        }
+        painter.drawRect(viewport()->rect().adjusted(1, 1, -2, -2));
+    }
+
+private:
+    QString hoveredFilePath(const QModelIndex &idx) const {
+        if (!idx.isValid()) return {};
+        auto *fsModel = qobject_cast<QFileSystemModel *>(model());
+        return fsModel ? fsModel->filePath(idx) : QString();
+    }
+
+    void clearDropHover() {
+        if (m_dropActive || m_dropTargetIndex.isValid()) {
+            m_dropActive = false;
+            m_dropTargetIndex = QPersistentModelIndex();
+            viewport()->update();
+        }
+    }
+
+    void handleDrag(QDragMoveEvent *event) {
+        if (!event || !event->mimeData() || !event->mimeData()->hasUrls()) {
+            clearDropHover();
+            if (event) event->ignore();
+            return;
+        }
+
+        const QList<QUrl> urls = event->mimeData()->urls();
+        const bool copy = event->modifiers().testFlag(Qt::ControlModifier);
+        const QModelIndex hovered = indexAt(event->position().toPoint());
+        const QString hoveredPath = hoveredFilePath(hovered);
+        const bool followSymlinks = m_followSymlinksFn ? m_followSymlinksFn() : false;
+
+        QUrl destination;
+        if (!MillerView::resolveDropTarget(urls, m_columnPath, hoveredPath, copy, followSymlinks, &destination)) {
+            clearDropHover();
+            event->ignore();
+            return;
+        }
+
+        m_dropActive = true;
+        const bool hoveringSubdir = !hoveredPath.isEmpty()
+            && QDir::cleanPath(hoveredPath) == QDir::cleanPath(destination.toLocalFile());
+        m_dropTargetIndex = hoveringSubdir ? QPersistentModelIndex(hovered) : QPersistentModelIndex();
+        viewport()->update();
+
+        event->setDropAction(copy ? Qt::CopyAction : Qt::MoveAction);
+        event->accept();
+    }
+
+    QString m_columnPath;
+    FollowSymlinksFn m_followSymlinksFn;
+    DropHandler m_dropHandler;
+    bool m_dropActive = false;
+    QPersistentModelIndex m_dropTargetIndex;
+};
+
+class MillerColumnResizeHandle final : public QWidget {
+public:
+    MillerColumnResizeHandle(MillerView *miller, QListView *column, QWidget *parent = nullptr)
+        : QWidget(parent),
+          m_miller(miller),
+          m_column(column) {
+        setObjectName(QStringLiteral("millerColumnResizeHandle"));
+        setFixedWidth(5);
+        setCursor(Qt::SplitHCursor);
+        setAttribute(Qt::WA_Hover, true);
+        setToolTip(tr("Drag to resize column; double-click to auto-fit"));
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        QColor lineColor = (m_dragging || m_hovered)
+            ? palette().color(QPalette::Highlight)
+            : palette().color(QPalette::Mid);
+        if (!m_dragging && !m_hovered) {
+            lineColor.setAlpha(150);
+        }
+        painter.setPen(lineColor);
+        const int x = width() / 2;
+        painter.drawLine(x, 0, x, height());
+    }
+
+    void enterEvent(QEnterEvent *event) override {
+        m_hovered = true;
+        update();
+        QWidget::enterEvent(event);
+    }
+
+    void leaveEvent(QEvent *event) override {
+        m_hovered = false;
+        update();
+        QWidget::leaveEvent(event);
+    }
+
+    void mousePressEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton && m_column) {
+            m_dragging = true;
+            m_dragStartGlobalX = event->globalPosition().toPoint().x();
+            m_dragStartWidth = m_column->width();
+            update();
+            event->accept();
+            return;
+        }
+        QWidget::mousePressEvent(event);
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override {
+        if (m_dragging && m_miller && m_column) {
+            const int delta = event->globalPosition().toPoint().x() - m_dragStartGlobalX;
+            m_miller->resizeColumn(m_column, m_dragStartWidth + delta);
+            event->accept();
+            return;
+        }
+        QWidget::mouseMoveEvent(event);
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton && m_dragging) {
+            m_dragging = false;
+            update();
+            event->accept();
+            return;
+        }
+        QWidget::mouseReleaseEvent(event);
+    }
+
+    void mouseDoubleClickEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton && m_miller && m_column) {
+            m_dragging = false;
+            m_miller->autoFitColumn(m_column);
+            update();
+            event->accept();
+            return;
+        }
+        QWidget::mouseDoubleClickEvent(event);
+    }
+
+private:
+    QPointer<MillerView> m_miller;
+    QPointer<QListView> m_column;
+    bool m_hovered = false;
+    bool m_dragging = false;
+    int m_dragStartGlobalX = 0;
+    int m_dragStartWidth = 0;
+};
+
+} // namespace
+
 MillerView::MillerView(QWidget *parent) : QWidget(parent) {
+    // One shared QFileSystemModel across all columns avoids spawning N models
+    // and filesystem watchers as the user navigates deep directory trees.
+    m_model = new QFileSystemModel(this);
+    m_model->setResolveSymlinks(false);
+    m_model->setReadOnly(false);
+    // QDir::System is required for dangling symlinks. Without it, broken
+    // links disappear entirely and the delegate cannot label them.
+    m_model->setFilter(QDir::AllEntries | QDir::System | QDir::NoDotAndDotDot);
+    m_model->setRootPath(QStringLiteral("/"));
+
+    connect(m_model, &QFileSystemModel::directoryLoaded, this, [this](const QString &loaded) {
+        m_model->sort(m_sortColumn, m_sortOrder);
+        const QString cleanLoaded = QDir::cleanPath(loaded);
+        for (QListView *view : std::as_const(columns)) {
+            if (QDir::cleanPath(view->property("millerPath").toString()) == cleanLoaded) {
+                syncColumnSelectionReady(view);
+            }
+        }
+    });
+    connect(m_model, &QAbstractItemModel::layoutChanged, this, [this]() {
+        for (QListView *view : std::as_const(columns)) {
+            syncColumnSelectionReady(view);
+        }
+    });
+
     auto *outer = new QHBoxLayout(this);
-    outer->setContentsMargins(0,0,0,0);
+    outer->setContentsMargins(0, 0, 0, 0);
     m_scrollArea = new QScrollArea(this);
     m_scrollArea->setObjectName(QStringLiteral("millerColumnScrollArea"));
     m_scrollArea->setWidgetResizable(true);
@@ -34,9 +359,10 @@ MillerView::MillerView(QWidget *parent) : QWidget(parent) {
     m_scrollArea->viewport()->installEventFilter(this);
     m_strip = new QWidget;
     layout = new QHBoxLayout(m_strip);
-    layout->setContentsMargins(0,0,0,0);
+    layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     layout->setSizeConstraint(QLayout::SetMinimumSize);
+    layout->addStretch(1);
     m_scrollArea->setWidget(m_strip);
     // setWidget enables background filling on the content widget. Leave
     // unused column space transparent so the pane's native theme shows
@@ -47,6 +373,130 @@ MillerView::MillerView(QWidget *parent) : QWidget(parent) {
     outer->addWidget(m_scrollArea);
     connect(m_scrollArea->horizontalScrollBar(), &QScrollBar::rangeChanged,
             this, [this] { revealActiveColumn(); });
+}
+
+bool MillerView::resolveDropTarget(const QList<QUrl> &sourceUrls,
+                                   const QString &columnDirPath,
+                                   const QString &hoveredItemPath,
+                                   bool copy,
+                                   bool followSymlinks,
+                                   QUrl *outDestination) {
+    if (sourceUrls.isEmpty() || !LocalFilePolicy::allLocalFiles(sourceUrls)) {
+        return false;
+    }
+
+    QString destPath = columnDirPath;
+    if (!hoveredItemPath.isEmpty()) {
+        const QFileInfo hoveredInfo(hoveredItemPath);
+        if (hoveredInfo.isDir() && (!hoveredInfo.isSymLink() || followSymlinks)) {
+            destPath = hoveredItemPath;
+        }
+    }
+
+    destPath = QDir::cleanPath(destPath);
+    if (destPath.isEmpty()) {
+        return false;
+    }
+    const QFileInfo destInfo(destPath);
+    if (!destInfo.exists() || !destInfo.isDir()) {
+        return false;
+    }
+
+    bool allSameParent = true;
+    for (const QUrl &srcUrl : sourceUrls) {
+        const QString srcPath = QDir::cleanPath(srcUrl.toLocalFile());
+        if (srcPath.isEmpty()) {
+            return false;
+        }
+        // Reject dropping an item onto itself or into its own descendant.
+        if (srcPath == destPath) {
+            return false;
+        }
+        const QString srcPrefix = srcPath.endsWith(QLatin1Char('/'))
+            ? srcPath
+            : srcPath + QLatin1Char('/');
+        if (destPath.startsWith(srcPrefix)) {
+            return false;
+        }
+        const QString srcParent = QDir::cleanPath(QFileInfo(srcPath).absolutePath());
+        if (srcParent != destPath) {
+            allSameParent = false;
+        }
+    }
+
+    // Moving items onto the exact directory they already live in is a no-op.
+    if (!copy && allSameParent) {
+        return false;
+    }
+
+    if (outDestination) {
+        *outDestination = QUrl::fromLocalFile(destPath);
+    }
+    return true;
+}
+
+QListView *MillerView::columnAt(int index) const {
+    return (index >= 0 && index < columns.size()) ? columns.at(index) : nullptr;
+}
+
+QWidget *MillerView::resizeHandleForColumn(QListView *column) const {
+    const int pos = columns.indexOf(column);
+    return (pos >= 0 && pos < m_resizeHandles.size()) ? m_resizeHandles.at(pos) : nullptr;
+}
+
+void MillerView::resizeColumn(QListView *column, int width) {
+    if (!column || !columns.contains(column)) return;
+    const int clamped = std::clamp(width, kMinColumnWidth, kMaxColumnWidth);
+    column->setFixedWidth(clamped);
+    revealActiveColumn();
+}
+
+void MillerView::autoFitColumn(QListView *column) {
+    if (!column || !columns.contains(column) || !m_model) return;
+    const QModelIndex rootIdx = column->rootIndex();
+    if (!rootIdx.isValid()) return;
+
+    const int rows = std::min(m_model->rowCount(rootIdx), kAutoFitScanCap);
+    const QFontMetrics fm(column->font());
+    int maxTextWidth = 0;
+    for (int i = 0; i < rows; ++i) {
+        const QModelIndex idx = m_model->index(i, 0, rootIdx);
+        QString label = m_model->fileName(idx);
+        const QFileInfo fi = m_model->fileInfo(idx);
+        if (fi.isSymLink()) {
+            const auto state = QFileInfo::exists(fi.symLinkTarget())
+                ? SymlinkItemDelegate::LinkState::Link
+                : SymlinkItemDelegate::LinkState::BrokenLink;
+            label = SymlinkItemDelegate::decoratedText(label, state, 0);
+        }
+        maxTextWidth = std::max(maxTextWidth, fm.horizontalAdvance(label));
+    }
+
+    const int iconWidth = column->iconSize().isValid() ? column->iconSize().width() : 20;
+    const int scrollbarWidth = 14;
+    const int padding = 26 + kChevronReservedWidth;
+    const int fitted = std::clamp(maxTextWidth + iconWidth + scrollbarWidth + padding,
+                                  kAutoFitMinWidth,
+                                  kAutoFitMaxWidth);
+    column->setFixedWidth(fitted);
+    revealActiveColumn();
+}
+
+void MillerView::syncColumnSelectionReady(QListView *view) {
+    if (!view || !m_model || !columns.contains(view)) return;
+    const QString pending = view->property("millerPendingSelection").toString();
+    if (!pending.isEmpty()) {
+        selectBranch(view, pending);
+        return;
+    }
+    if (view->property("millerInitialSelected").toBool() || view->currentIndex().isValid()) return;
+    const QModelIndex r = view->rootIndex();
+    if (m_model->rowCount(r) > 0) {
+        const QModelIndex first = m_model->index(0, 0, r);
+        view->setCurrentIndex(first);
+        view->scrollTo(first, QAbstractItemView::PositionAtTop);
+        view->setProperty("millerInitialSelected", true);
+    }
 }
 
 void MillerView::setRootUrl(const QUrl &url) {
@@ -81,12 +531,12 @@ void MillerView::setRootUrl(const QUrl &url) {
 void MillerView::selectBranch(QListView *view, const QString &path) {
     // Consume after asynchronous loading if the child index is not ready yet.
     view->setProperty("millerPendingSelection", path);
-    auto *model = qobject_cast<QFileSystemModel *>(view->model());
-    const QModelIndex index = model->index(path);
+    const QModelIndex index = m_model->index(path);
     if (index.isValid() && index.parent() == view->rootIndex()) {
         view->setCurrentIndex(index);
         view->scrollTo(index);
         view->setProperty("millerPendingSelection", QString());
+        view->setProperty("millerInitialSelected", true);
     }
 }
 
@@ -121,6 +571,13 @@ void MillerView::pruneColumnsAfter(QListView *view) {
         if (m_renameClickView == last) m_renameClickTimer.invalidate();
         if (!last->findChildren<QLineEdit *>().isEmpty()) m_isEditing = false;
         last->deleteLater();
+
+        if (m_resizeHandles.size() > columns.size()) {
+            QWidget *handle = m_resizeHandles.takeLast();
+            layout->removeWidget(handle);
+            handle->hide();
+            handle->deleteLater();
+        }
     }
 }
 
@@ -138,29 +595,24 @@ bool MillerView::enterDirectory(QListView *view, const QString &path) {
 }
 
 void MillerView::addColumn(const QUrl &url) {
-    auto *view = new QListView(m_strip);
-    auto *model = new QFileSystemModel(view);
-    const QString rootPath = url.toLocalFile();
+    const QString rootPath = QDir::cleanPath(url.toLocalFile());
+    auto *view = new MillerColumnListView(
+        rootPath,
+        [this]() { return m_followSymlinks; },
+        [this](const QList<QUrl> &urls, const QUrl &destination, bool copy) {
+            emit filesDropped(urls, destination, copy);
+        },
+        m_strip);
     view->setProperty("millerPath", rootPath);
-    model->setResolveSymlinks(false);
-    model->setRootPath(rootPath);
-    model->setReadOnly(false);  // Enable drag & drop modifications
+    view->setProperty("millerInitialSelected", false);
 
-    // QDir::System is required for dangling symlinks. Without it, broken
-    // links disappear entirely and the delegate cannot label them.
-    QDir::Filters filters = QDir::AllEntries | QDir::System | QDir::NoDotAndDotDot;
-    if (m_showHiddenFiles) {
-        filters |= QDir::Hidden;
-    }
-    model->setFilter(filters);
-
-    view->setModel(model);
-    view->setItemDelegate(new SymlinkItemDelegate(
-        [model](const QModelIndex &index) {
-            if (!index.isValid() || index.column() != 0) {
+    view->setModel(m_model);
+    view->setItemDelegate(new MillerItemDelegate(
+        [this](const QModelIndex &index) {
+            if (!m_model || !index.isValid() || index.column() != 0) {
                 return SymlinkItemDelegate::LinkState::None;
             }
-            const QFileInfo fi = model->fileInfo(index);
+            const QFileInfo fi = m_model->fileInfo(index);
             if (!fi.isSymLink()) {
                 return SymlinkItemDelegate::LinkState::None;
             }
@@ -168,27 +620,38 @@ void MillerView::addColumn(const QUrl &url) {
                 ? SymlinkItemDelegate::LinkState::Link
                 : SymlinkItemDelegate::LinkState::BrokenLink;
         },
+        [this](const QModelIndex &index) {
+            if (!m_model || !index.isValid() || index.column() != 0) {
+                return false;
+            }
+            return m_model->isDir(index);
+        },
         view));
-    view->setRootIndex(model->index(rootPath));
+
+    const QModelIndex rootIdx = m_model->index(rootPath);
+    view->setRootIndex(rootIdx);
+    if (m_model->canFetchMore(rootIdx)) {
+        m_model->fetchMore(rootIdx);
+    }
+
     view->setSelectionMode(QAbstractItemView::ExtendedSelection); // allow multi
     view->setSelectionBehavior(QAbstractItemView::SelectRows);
     view->setEditTriggers(QAbstractItemView::NoEditTriggers);     // no rename on dblclick
-    view->setMinimumWidth(m_columnWidth);
+    view->setFixedWidth(std::clamp(m_columnWidth, kMinColumnWidth, kMaxColumnWidth));
     view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     view->setTextElideMode(Qt::ElideMiddle);
 
-    // Enable drag and drop between columns
+    // Enable drag and drop between columns (handled safely by MillerColumnListView::dropEvent -> FileOpsService).
     view->setDragEnabled(true);
     view->setAcceptDrops(true);
-    view->setDropIndicatorShown(true);
+    view->setDropIndicatorShown(false);
     view->setDragDropMode(QAbstractItemView::DragDrop);
-    view->setDefaultDropAction(Qt::MoveAction);  // Default to move (like Finder)
+    view->setDefaultDropAction(Qt::MoveAction);
 
-    // Minimal styling - let theme handle colors, just add selection behavior
+    // Minimal styling - let theme handle colors; divider line is painted by MillerColumnResizeHandle.
     view->setStyleSheet(
         "QListView { "
         "  border: none; "
-        "  border-right: 1px solid palette(mid); "
         "}"
         "QListView::item { "
         "  padding: 2px 4px; "
@@ -200,8 +663,8 @@ void MillerView::addColumn(const QUrl &url) {
         "  color: palette(highlighted-text); "
         "}"
         "QListView::item:selected:!active { "
-        "  background-color: #505050; "
-        "  color: palette(highlighted-text); "
+        "  background-color: palette(mid); "
+        "  color: palette(text); "
         "}"
         "QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }"
         "QScrollBar::handle:vertical { background: palette(shadow); min-height: 24px; border-radius: 3px; margin: 2px; }"
@@ -220,7 +683,7 @@ void MillerView::addColumn(const QUrl &url) {
     // Context menu
     view->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(view, &QWidget::customContextMenuRequested, this,
-            [this, view, model](const QPoint &pos){
+            [this, view](const QPoint &pos) {
         // Keep the operation target when the menu takes keyboard focus.
         m_activeColumn = view;
         view->setFocus();
@@ -240,30 +703,28 @@ void MillerView::addColumn(const QUrl &url) {
             if (sel) {
                 const auto indexes = sel->selectedIndexes();
                 for (const QModelIndex &i : indexes) {
-                    // Only count column 0 to avoid duplicates (model has Name, Size, Type, Date columns)
                     if (i.column() != 0) continue;
-                    QString path = model->filePath(i);
+                    QString path = m_model->filePath(i);
                     if (!path.isEmpty()) {
                         selectedUrls.append(QUrl::fromLocalFile(path));
                     }
                 }
             }
-            // If nothing selected, use the clicked item
             if (selectedUrls.isEmpty()) {
-                selectedUrls.append(QUrl::fromLocalFile(model->filePath(idx)));
+                selectedUrls.append(QUrl::fromLocalFile(m_model->filePath(idx)));
             }
             emit contextMenuRequested(selectedUrls, view->mapToGlobal(pos));
         } else {
             // Empty space context menu - pass this column's folder URL
-            QUrl folderUrl = QUrl::fromLocalFile(model->rootPath());
+            QUrl folderUrl = QUrl::fromLocalFile(view->property("millerPath").toString());
             emit emptySpaceContextMenuRequested(folderUrl, view->mapToGlobal(pos));
         }
     });
 
     // ---- Open helper (used by double-click and Right/Enter) ----
-    auto openIndex = [this, model, view](const QModelIndex &idx){
+    auto openIndex = [this, view](const QModelIndex &idx) {
         if (!idx.isValid()) return;
-        const QString p = model->filePath(idx);
+        const QString p = m_model->filePath(idx);
         if (p.isEmpty()) return;
 
         if (m_clickModifiers != Qt::NoModifier) return;
@@ -275,16 +736,23 @@ void MillerView::addColumn(const QUrl &url) {
         }
     };
 
-    // Selection changes for preview pane only
+    // Selection changes for preview pane and status bar
     connect(view->selectionModel(), &QItemSelectionModel::currentChanged, this,
-            [this, model, view](const QModelIndex &current, const QModelIndex &) {
+            [this, view](const QModelIndex &current, const QModelIndex &) {
         if (current.isValid() && columns.contains(view) && m_activeColumn == view) {
-            emit selectionChanged(QUrl::fromLocalFile(model->filePath(current)));
+            emit selectionChanged(QUrl::fromLocalFile(m_model->filePath(current)));
+            emit selectionStatsChanged();
+        }
+    });
+    connect(view->selectionModel(), &QItemSelectionModel::selectionChanged, this,
+            [this, view](const QItemSelection &, const QItemSelection &) {
+        if (columns.contains(view) && m_activeColumn == view) {
+            emit selectionStatsChanged();
         }
     });
 
     // Single-click: set focus to this column, and navigate into folders
-    connect(view, &QListView::clicked, this, [this, model, view](const QModelIndex &idx) {
+    connect(view, &QListView::clicked, this, [this, view](const QModelIndex &idx) {
         // Modified clicks extend selection without entering or renaming.
         m_activeColumn = view;
         view->setFocus();
@@ -310,7 +778,7 @@ void MillerView::addColumn(const QUrl &url) {
             m_renameClickTimer.restart();
         }
 
-        const QString path = model->filePath(idx);
+        const QString path = m_model->filePath(idx);
         if (path.isEmpty()) return;
 
         enterDirectory(view, path);
@@ -319,61 +787,26 @@ void MillerView::addColumn(const QUrl &url) {
     // Right-click should also set focus before showing context menu
     connect(view, &QWidget::customContextMenuRequested, this, [view](const QPoint &) {
         view->setFocus();
-    }, Qt::DirectConnection);  // Direct so focus is set before menu
+    }, Qt::DirectConnection);
 
     // Double-click: open files with default app
     connect(view, &QListView::doubleClicked, this, openIndex);
 
-    // Keyboard handling for open/back/quicklook
+    // Keyboard handling for open/back/quicklook/select-all
     view->installEventFilter(this);
     view->viewport()->installEventFilter(this);
 
-    layout->addWidget(view);
+    auto *handle = new MillerColumnResizeHandle(this, view, m_strip);
+    const int insertPos = std::max(0, layout->count() - 1); // keep trailing stretch last
+    layout->insertWidget(insertPos, view);
+    layout->insertWidget(insertPos + 1, handle);
     columns.push_back(view);
+    m_resizeHandles.push_back(handle);
     m_activeColumn = view;
     view->setFocus(Qt::OtherFocusReason);
 
     revealActiveColumn();
-
-    // Select first item after model is loaded AND sorted
-    QPointer<QListView> vptr(view);
-    QPointer<QFileSystemModel> mptr(model);
-
-    // Track if we've already selected (to avoid re-selecting on every layoutChanged)
-    auto selected = std::make_shared<bool>(false);
-
-    // When directory loads, trigger sort
-    connect(model, &QFileSystemModel::directoryLoaded, this,
-        [this, mptr, rootPath](const QString &loaded){
-            if (!mptr) return;
-            if (loaded == rootPath) {
-                mptr->sort(m_sortColumn, m_sortOrder);
-            }
-        }
-    );
-
-    // Restore the requested branch first; preserve existing selection. Only
-    // a new, unselected leaf gets row zero. Small/empty directories may not
-    // emit layoutChanged after sort, so also handle directoryLoaded.
-    auto selectReady = [this, vptr, mptr, selected](){
-        if (!vptr || !mptr || !columns.contains(vptr)) return;
-        const QString pending = vptr->property("millerPendingSelection").toString();
-        if (!pending.isEmpty()) {
-            selectBranch(vptr, pending);
-            return;
-        }
-        if (*selected || vptr->currentIndex().isValid()) return;
-        const QModelIndex r = vptr->rootIndex();
-        if (mptr->rowCount(r) > 0) {
-            const QModelIndex first = mptr->index(0, 0, r);
-            vptr->setCurrentIndex(first);
-            vptr->scrollTo(first, QAbstractItemView::PositionAtTop);
-            *selected = true;
-        }
-    };
-    connect(model, &QAbstractItemModel::layoutChanged, this, selectReady);
-    connect(model, &QFileSystemModel::directoryLoaded, this,
-            [selectReady, rootPath](const QString &loaded) { if (loaded == rootPath) selectReady(); });
+    syncColumnSelectionReady(view);
 }
 
 bool MillerView::eventFilter(QObject *obj, QEvent *event) {
@@ -389,10 +822,9 @@ bool MillerView::eventFilter(QObject *obj, QEvent *event) {
     if (obj == view->viewport() && event->type() == QEvent::ToolTip) {
         auto *help = static_cast<QHelpEvent *>(event);
         const QModelIndex index = view->indexAt(help->pos());
-        auto *model = qobject_cast<QFileSystemModel *>(view->model());
-        if (model && index.isValid())
+        if (m_model && index.isValid())
             QToolTip::showText(help->globalPos(),
-                QStringLiteral("<qt>%1</qt>").arg(model->fileName(index).toHtmlEscaped()),
+                QStringLiteral("<qt>%1</qt>").arg(m_model->fileName(index).toHtmlEscaped()),
                 view->viewport(), view->visualRect(index));
         else QToolTip::hideText();
         return true;
@@ -420,13 +852,17 @@ bool MillerView::eventFilter(QObject *obj, QEvent *event) {
         return false;
     }
 
-    auto *model = qobject_cast<QFileSystemModel*>(view->model());
-    if (!model) return QWidget::eventFilter(obj, event);
+    if (!m_model) return QWidget::eventFilter(obj, event);
+
+    if (ke->matches(QKeySequence::SelectAll)) {
+        view->selectAll();
+        return true;
+    }
 
     if (ke->key() == Qt::Key_Space) {
         QModelIndex idx = view->currentIndex();
         if (idx.isValid()) {
-            const QString p = model->filePath(idx);
+            const QString p = m_model->filePath(idx);
             if (!p.isEmpty()) emit quickLookRequested(p); // Pane toggles it
         }
         return true;
@@ -436,25 +872,22 @@ bool MillerView::eventFilter(QObject *obj, QEvent *event) {
         // Right arrow: only enter directories, do nothing on files (Finder behavior)
         QModelIndex idx = view->currentIndex();
         if (!idx.isValid()) return true;
-        const QString p = model->filePath(idx);
+        const QString p = m_model->filePath(idx);
         if (p.isEmpty()) return true;
 
         if (ke->modifiers() == Qt::NoModifier) enterDirectory(view, p);
-        // On files: do nothing (classic Finder behavior)
         return true;
     }
 
     if (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) {
-        // If a rename editor is open, let it handle Enter (commit the edit).
         if (m_isEditing) {
-            return false;  // Pass through to the editor
+            return false;
         }
 
         if (ke->modifiers().testFlag(Qt::ControlModifier)) {
-            // Ctrl+Enter: open/enter selection.
             QModelIndex idx = view->currentIndex();
             if (!idx.isValid()) return true;
-            const QString p = model->filePath(idx);
+            const QString p = m_model->filePath(idx);
             if (p.isEmpty()) return true;
 
             QFileInfo fi(p);
@@ -477,7 +910,6 @@ bool MillerView::eventFilter(QObject *obj, QEvent *event) {
     }
 
     if (ke->key() == Qt::Key_Escape) {
-        // If a rename editor is open, cancel it.
         if (m_isEditing) {
             view->closePersistentEditor(view->currentIndex());
             view->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -493,27 +925,23 @@ bool MillerView::eventFilter(QObject *obj, QEvent *event) {
             pruneColumnsAfter(prev);
             m_activeColumn = prev;
             prev->setFocus(Qt::OtherFocusReason);
-            // ensure something is highlighted
             if (!prev->currentIndex().isValid()) {
                 QModelIndex r = prev->rootIndex();
-                auto *m = qobject_cast<QFileSystemModel*>(prev->model());
-                if (m && m->rowCount(r) > 0)
-                    prev->setCurrentIndex(m->index(0, 0, r));
+                if (m_model->rowCount(r) > 0)
+                    prev->setCurrentIndex(m_model->index(0, 0, r));
             }
-            // Emit URL of current (previous) column
-            if (auto *m = qobject_cast<QFileSystemModel*>(prev->model())) {
-                emit navigatedTo(QUrl::fromLocalFile(m->rootPath()));
+            const QString prevPath = prev->property("millerPath").toString();
+            if (!prevPath.isEmpty()) {
+                emit navigatedTo(QUrl::fromLocalFile(prevPath));
             }
         }
         return true;
     }
 
     // Type-to-select: handle printable characters (Finder behavior)
-    // Also cancel any pending slow-click rename, consistent with classic views.
     QString text = ke->text();
     if (!text.isEmpty() && text.at(0).isPrint() && !ke->modifiers().testFlag(Qt::ControlModifier)) {
         m_renameClickTimer.invalidate();
-        // Reset search string if more than 1 second since last keystroke
         if (!m_searchTimer.isValid() || m_searchTimer.elapsed() > 1000) {
             m_searchString.clear();
         }
@@ -559,16 +987,14 @@ void MillerView::renameSelected() {
 }
 
 void MillerView::typeToSelect(QListView *view, const QString &text) {
-    auto *model = qobject_cast<QFileSystemModel*>(view->model());
-    if (!model) return;
+    if (!m_model) return;
 
-    QModelIndex root = view->rootIndex();
-    int rowCount = model->rowCount(root);
+    QModelIndex rootIdx = view->rootIndex();
+    int rowCount = m_model->rowCount(rootIdx);
 
-    // Find first item that starts with the search string (case-insensitive)
     for (int i = 0; i < rowCount; ++i) {
-        QModelIndex idx = model->index(i, 0, root);
-        QString fileName = model->fileName(idx);
+        QModelIndex idx = m_model->index(i, 0, rootIdx);
+        QString fileName = m_model->fileName(idx);
         if (fileName.startsWith(text, Qt::CaseInsensitive)) {
             view->setCurrentIndex(idx);
             view->scrollTo(idx);
@@ -576,10 +1002,9 @@ void MillerView::typeToSelect(QListView *view, const QString &text) {
         }
     }
 
-    // If no prefix match, try contains match
     for (int i = 0; i < rowCount; ++i) {
-        QModelIndex idx = model->index(i, 0, root);
-        QString fileName = model->fileName(idx);
+        QModelIndex idx = m_model->index(i, 0, rootIdx);
+        QString fileName = m_model->fileName(idx);
         if (fileName.contains(text, Qt::CaseInsensitive)) {
             view->setCurrentIndex(idx);
             view->scrollTo(idx);
@@ -591,21 +1016,19 @@ void MillerView::typeToSelect(QListView *view, const QString &text) {
 void MillerView::focusLastColumn() {
     if (columns.isEmpty()) return;
 
-    // Restore the active column, including after a menu/path-bar focus detour.
     QListView *last = m_activeColumn.data();
     if (!last || !columns.contains(last)) return;
 
     last->setFocus(Qt::OtherFocusReason);
     revealActiveColumn();
 
-    auto *model = qobject_cast<QFileSystemModel*>(last->model());
-    if (!model) return;
+    if (!m_model) return;
 
     QModelIndex current = last->currentIndex();
     if (!current.isValid()) {
-        QModelIndex root = last->rootIndex();
-        if (model->rowCount(root) > 0) {
-            current = model->index(0, 0, root);
+        QModelIndex rootIdx = last->rootIndex();
+        if (m_model->rowCount(rootIdx) > 0) {
+            current = m_model->index(0, 0, rootIdx);
             last->setCurrentIndex(current);
             last->scrollTo(current, QAbstractItemView::PositionAtTop);
         }
@@ -620,31 +1043,27 @@ void MillerView::focusLastColumn() {
 
 QList<QUrl> MillerView::getSelectedUrls() const {
     QList<QUrl> urls;
-    if (columns.isEmpty()) return urls;
+    if (columns.isEmpty() || !m_model) return urls;
 
     QListView *focusedView = m_activeColumn.data();
     if (!focusedView || !columns.contains(focusedView)) return urls;
-
-    auto *model = qobject_cast<QFileSystemModel*>(focusedView->model());
-    if (!model) return urls;
 
     QItemSelectionModel *sel = focusedView->selectionModel();
     if (!sel) return urls;
 
     const auto indexes = sel->selectedIndexes();
     for (const QModelIndex &idx : indexes) {
-        if (idx.column() != 0) continue;  // Only count column 0
-        QString path = model->filePath(idx);
+        if (idx.column() != 0) continue;
+        QString path = m_model->filePath(idx);
         if (!path.isEmpty()) {
             urls.append(QUrl::fromLocalFile(path));
         }
     }
 
-    // If nothing selected, try current index
     if (urls.isEmpty()) {
         QModelIndex current = focusedView->currentIndex();
         if (current.isValid()) {
-            QString path = model->filePath(current);
+            QString path = m_model->filePath(current);
             if (!path.isEmpty()) {
                 urls.append(QUrl::fromLocalFile(path));
             }
@@ -656,23 +1075,18 @@ QList<QUrl> MillerView::getSelectedUrls() const {
 
 void MillerView::setShowHiddenFiles(bool show) {
     m_showHiddenFiles = show;
-    
-    // Update all existing columns
-    for (QListView *view : columns) {
-        if (auto *model = qobject_cast<QFileSystemModel*>(view->model())) {
-            QDir::Filters filters = QDir::AllEntries | QDir::System | QDir::NoDotAndDotDot;
-            if (show) {
-                filters |= QDir::Hidden;
-            }
-            model->setFilter(filters);
-        }
+    if (!m_model) return;
+    QDir::Filters filters = QDir::AllEntries | QDir::System | QDir::NoDotAndDotDot;
+    if (show) {
+        filters |= QDir::Hidden;
     }
+    m_model->setFilter(filters);
 }
 
 void MillerView::setColumnWidth(int width) {
-    m_columnWidth = width;
+    m_columnWidth = std::clamp(width, kMinColumnWidth, kMaxColumnWidth);
     for (QListView *view : columns) {
-        view->setMinimumWidth(m_columnWidth);
+        view->setFixedWidth(m_columnWidth);
     }
 }
 
@@ -683,10 +1097,7 @@ void MillerView::setFollowSymlinks(bool follow) {
 void MillerView::setSort(int column, Qt::SortOrder order) {
     m_sortColumn = column;
     m_sortOrder = order;
-
-    for (QListView *view : columns) {
-        if (auto *model = qobject_cast<QFileSystemModel*>(view->model())) {
-            model->sort(m_sortColumn, m_sortOrder);
-        }
+    if (m_model) {
+        m_model->sort(m_sortColumn, m_sortOrder);
     }
 }

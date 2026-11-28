@@ -172,6 +172,7 @@ private:
     void createNewFileIn(const QUrl &targetFolder);
     void beginInlineRename(QAbstractItemView *view, const QModelIndex &index);
     void pasteFilesToDestination(const QUrl &destination);
+    void handleDroppedFiles(const QList<QUrl> &urls, const QUrl &destination, bool copy);
     bool isClipboardCutOperation() const;
     void openTerminalAt(const QUrl &targetFolder);
     void updateEmptyFolderOverlay();

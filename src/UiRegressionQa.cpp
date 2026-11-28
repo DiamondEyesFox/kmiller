@@ -256,9 +256,9 @@ bool runUiRegressionQa(const QString &fixturePath) {
     const QUrl alpha = QUrl::fromLocalFile(base + "/alpha");
     const QUrl grand = QUrl::fromLocalFile(base + "/alpha/grand");
     auto columnFor = [miller](const QString &path) -> QListView * {
+        const QString clean = QDir::cleanPath(path);
         for (QListView *column : miller->columns) {
-            auto *model = qobject_cast<QFileSystemModel *>(column->model());
-            if (model && model->rootPath() == path) return column;
+            if (QDir::cleanPath(column->property("millerPath").toString()) == clean) return column;
         }
         return nullptr;
     };
@@ -272,12 +272,16 @@ bool runUiRegressionQa(const QString &fixturePath) {
             expected.append(prefix);
         }
         if (miller->columns.size() != expected.size()) return false;
+        auto *sharedModel = miller->sharedModel();
+        if (!sharedModel) return false;
         for (int i = 0; i < expected.size(); ++i) {
-            auto *model = qobject_cast<QFileSystemModel *>(miller->columns.at(i)->model());
-            if (!model || model->rootPath() != expected.at(i)
-                || model->filePath(miller->columns.at(i)->rootIndex()) != expected.at(i)) return false;
+            auto *col = miller->columns.at(i);
+            auto *model = qobject_cast<QFileSystemModel *>(col->model());
+            if (model != sharedModel
+                || QDir::cleanPath(col->property("millerPath").toString()) != expected.at(i)
+                || QDir::cleanPath(model->filePath(col->rootIndex())) != expected.at(i)) return false;
             if (i + 1 < expected.size()
-                && model->filePath(miller->columns.at(i)->currentIndex()) != expected.at(i + 1)) return false;
+                && QDir::cleanPath(model->filePath(col->currentIndex())) != expected.at(i + 1)) return false;
         }
         return true;
     };
@@ -524,7 +528,7 @@ bool runUiRegressionQa(const QString &fixturePath) {
     auto hiddenVisibleInCreatedMiller = [&] {
         for (QListView *column : hiddenCreated->miller->columns) {
             auto *model = qobject_cast<QFileSystemModel *>(column->model());
-            if (!model || model->rootPath() != base) continue;
+            if (!model || QDir::cleanPath(column->property("millerPath").toString()) != QDir::cleanPath(base)) continue;
             const QModelIndex index = model->index(hiddenPath);
             return index.isValid() && index.parent() == column->rootIndex();
         }
@@ -561,8 +565,11 @@ bool runUiRegressionQa(const QString &fixturePath) {
                   && created->zoom->value() == window->globalZoomSlider->value(), "new tab inherits complete settings");
             auto *createdRoot = qobject_cast<QFileSystemModel *>(created->miller->columns.first()->model());
             auto *createdLeaf = qobject_cast<QFileSystemModel *>(created->miller->columns.last()->model());
-            check(createdRoot && createdLeaf && createdRoot->rootPath() == QStringLiteral("/")
-                  && createdLeaf->rootPath() == created->currentUrl().toLocalFile(), "new tab retains slash through startup destination");
+            check(createdRoot && createdLeaf && createdRoot == createdLeaf
+                  && created->miller->columns.first()->property("millerPath").toString() == QStringLiteral("/")
+                  && QDir::cleanPath(created->miller->columns.last()->property("millerPath").toString())
+                      == QDir::cleanPath(created->currentUrl().toLocalFile()),
+                  "new tab shares one model and retains slash through startup destination");
             created->setViewMode(mode);
             if (!check(settle(window.get()), "new tab view settled")) return cleanup();
             created->focusView();

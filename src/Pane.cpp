@@ -467,6 +467,8 @@ Pane::Pane(const QUrl &startUrl, QWidget *parent) : QWidget(parent) {
             ql->showFile(url.toLocalFile());
         }
     });
+    connect(miller, &MillerView::selectionStatsChanged, this, &Pane::updateStatus);
+    connect(miller, &MillerView::filesDropped, this, &Pane::handleDroppedFiles);
     connect(miller, &MillerView::navigatedTo, this, [this](const QUrl &url){
         if (!url.isValid()) return;
         m_navigationState.navigateTo(url);
@@ -1613,6 +1615,40 @@ void Pane::pasteFilesToDestination(const QUrl &destination) {
     }
 }
 
+void Pane::handleDroppedFiles(const QList<QUrl> &urls, const QUrl &destination, bool copy) {
+    if (urls.isEmpty()) return;
+    if (!LocalFilePolicy::isLocalFile(destination)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(destination, copy ? tr("Copy") : tr("Move")));
+        return;
+    }
+    if (!LocalFilePolicy::allLocalFiles(urls)) {
+        emit statusChanged(0, 0, 0, LocalFilePolicy::unsupportedLocationMessage(urls.first(), copy ? tr("Copy") : tr("Move")));
+        return;
+    }
+
+    if (copy) {
+        KIO::CopyJob *job = FileOpsService::copy(urls, destination, this);
+        PaneFileOperationCoordinator::watchCopyRefresh(
+            this,
+            job,
+            destination,
+            urls.size(),
+            [this](const QUrl &url) { refreshLocation(url); },
+            [this](const QString &message) { emit statusChanged(0, 0, 0, message); });
+    } else {
+        const QList<QUrl> sourceParents = PaneFileOperationCoordinator::parentDirectoriesForUrls(urls);
+        KIO::CopyJob *job = FileOpsService::move(urls, destination, this);
+        PaneFileOperationCoordinator::watchMoveRefresh(
+            this,
+            job,
+            destination,
+            sourceParents,
+            urls.size(),
+            [this](const QUrl &url) { refreshLocation(url); },
+            [this](const QString &message) { emit statusChanged(0, 0, 0, message); });
+    }
+}
+
 bool Pane::isClipboardCutOperation() const {
     const QClipboard *clipboard = QGuiApplication::clipboard();
     const QMimeData *mimeData = clipboard->mimeData();
@@ -2177,12 +2213,14 @@ void Pane::selectFileInView(const QString &filePath) {
     QUrl fileUrl = QUrl::fromLocalFile(filePath);
 
     if (stack->currentWidget() == miller) {
-        // Miller: find the column whose root is the file's parent directory
+        // Miller: find the column whose directory is the file's parent directory
         QFileInfo fi(filePath);
-        QString parentPath = fi.absolutePath();
+        QString parentPath = QDir::cleanPath(fi.absolutePath());
         for (auto *col : miller->findChildren<QListView*>()) {
             auto *fsModel = qobject_cast<QFileSystemModel*>(col->model());
-            if (!fsModel || fsModel->rootPath() != parentPath) continue;
+            if (!fsModel) continue;
+            const QString colPath = QDir::cleanPath(col->property("millerPath").toString());
+            if (colPath != parentPath) continue;
             QModelIndex idx = fsModel->index(filePath);
             if (idx.isValid()) {
                 col->setCurrentIndex(idx);

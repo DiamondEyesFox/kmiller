@@ -197,6 +197,21 @@ if(KMILLER_ENABLE_TESTS)
   target_link_libraries(kmiller_bounded_image_loader PRIVATE Qt6::Core Qt6::Gui)
   add_test(NAME kmiller_bounded_image_loader COMMAND kmiller_bounded_image_loader)
   set_tests_properties(kmiller_bounded_image_loader PROPERTIES TIMEOUT 15)
+  add_executable(kmiller_miller_columns
+    tests/miller_columns/regression.cpp
+    src/MillerView.cpp
+    src/MillerView.h
+    src/FileOpsService.cpp
+    src/FileOpsService.h
+    src/LocalFilePolicy.cpp
+    src/LocalFilePolicy.h
+    src/SymlinkItemDelegate.cpp
+    src/SymlinkItemDelegate.h)
+  target_include_directories(kmiller_miller_columns PRIVATE src)
+  target_link_libraries(kmiller_miller_columns PRIVATE Qt6::Widgets KF6::KIOCore KF6::KIOWidgets KF6::WidgetsAddons)
+  add_test(NAME kmiller_miller_columns COMMAND ${CMAKE_COMMAND} -E env
+    QT_QPA_PLATFORM=offscreen $<TARGET_FILE:kmiller_miller_columns>)
+  set_tests_properties(kmiller_miller_columns PROPERTIES TIMEOUT 30)
   foreach(_release 5.25.5 5.25.5-rc2 v5.25.5-rc2 5.25.5-8-ge4f2520-dirty)
     string(REGEX REPLACE "^v" "" _expected "${_release}")
     add_test(NAME "kmiller_version_${_release}" COMMAND ${CMAKE_COMMAND}
