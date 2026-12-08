@@ -1,6 +1,9 @@
 # Build directory
 build/
 
+# Nix build output symlink
+result
+
 # Backup files
 *.bak*
 
