@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/sh
 set -euo pipefail
 
 BIN="${1:?Usage: ldd_no_missing.sh /path/to/kmiller}"

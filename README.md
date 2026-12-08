@@ -60,6 +60,36 @@ chmod +x KMiller-5.25.5-x86_64.AppImage
 
 *(You can also double-click it after marking it executable in your file manager, or integrate it with [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) / AppImageLauncher.)*
 
+## Nix
+
+### Run and build
+
+```bash
+nix run .#         # build and launch the app
+nix build .#       # build only; binary ends up at result/bin/kmiller
+nix develop        # shell with all build dependencies for manual cmake builds
+nix flake check    # build with the repo's ctest smoke suite and run it
+```
+
+### NixOS / Home Manager
+
+```nix
+# flake.nix — add the input
+inputs.kmiller.url = "github:DiamondEyesFox/kmiller";
+
+# configuration.nix — system-wide
+{ inputs, pkgs, ... }:
+{
+  environment.systemPackages = [ inputs.kmiller.packages.${pkgs.system}.default ];
+}
+
+# home.nix — user packages
+{ inputs, pkgs, ... }:
+{
+  home.packages = [ inputs.kmiller.packages.${pkgs.system}.default ];
+}
+```
+
 ## Building from Source (Optional)
 
 If you prefer a native system build:
@@ -99,3 +129,4 @@ ctest --test-dir build --output-on-failure
 - [`PATCHNOTES.md`](PATCHNOTES.md) — Version history and changelog
 - [`docs/RELEASE_NOTES_5.25.5.md`](docs/RELEASE_NOTES_5.25.5.md) — Detailed 5.25.5 release notes
 - [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) — Common issues and fixes
+
